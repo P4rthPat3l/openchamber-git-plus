@@ -7,7 +7,7 @@
 - With several repositories, choose Group by staging or Group by repository in the header menu.
 - A file name has the colour of its status, readable in the light theme too. A long folder keeps its last part.
 - The header shows Pull and Push counts only when there is something to sync, and a running job shows in their place.
-- Amend last commit is a checkbox above the message. Skip hooks and Commit and push are in the arrow beside Commit.
+- Amend last commit and Skip hooks are checkboxes above the message. Commit and push is in the arrow beside Commit.
 - The diff header has Stage or Unstage. Column titles say Last commit, Staged version and Your file, with Git's names beside them.
 - History is headed Today, Yesterday, Last 7 days and months. Commit actions are behind `⋯`, and Reset explains its three choices.
 - The Branch tab is now called Compare.

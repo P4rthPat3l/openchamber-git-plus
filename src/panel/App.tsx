@@ -877,8 +877,6 @@ export function App({ host }: { host: Host }) {
                 height={layout.commitHeight}
                 onHeight={(commitHeight) => changeLayout({ commitHeight })}
                 isHidden={view !== 'changes'}
-                // Under a filter the staged heading counts only the matches, and a commit takes every staged file.
-                isBelowStaged={isTall && stagedRows.length > 0 && filter === ''}
               />
             </div>
           ) : null}

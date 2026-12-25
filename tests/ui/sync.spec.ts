@@ -40,7 +40,7 @@ test('Commit and push can skip the commit hooks', async ({ page }) => {
   git(repo, 'add', 'a.txt');
   await open(page, repo);
   await message(page).fill('unchecked');
-  await commitMenu(page, 'commit-menu-skip-hooks-button');
+  await page.getByRole('checkbox', { name: 'Skip hooks' }).check();
   await commitAndPush(page);
   await expect.poll(() => subject(remote, 'main')).toBe('unchecked');
 });

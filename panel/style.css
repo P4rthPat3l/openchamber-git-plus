@@ -2039,7 +2039,6 @@ button.line-pick:focus-visible {
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: calc(2rem / 14) calc(12rem / 14);
 }
 
@@ -2049,26 +2048,6 @@ button.line-pick:focus-visible {
 
 #root .commit-options .oc-sdk-check-label {
   font-size: var(--text-meta);
-}
-
-.commit-mode {
-  display: inline-flex;
-  align-items: center;
-  gap: calc(4rem / 14);
-  padding: calc(1rem / 14) calc(4rem / 14) calc(1rem / 14) calc(8rem / 14);
-  border: 1px solid color-mix(in srgb, var(--oc-primary) 40%, transparent);
-  border-radius: 5px;
-  color: var(--oc-primary-text);
-  font-size: var(--text-micro);
-}
-
-.commit-mode:not(:disabled):hover {
-  background: color-mix(in srgb, var(--oc-primary) 12%, transparent);
-}
-
-.commit-mode > svg {
-  width: calc(12rem / 14);
-  height: calc(12rem / 14);
 }
 
 /* The kit's outline is too faint to find while the box is empty. */

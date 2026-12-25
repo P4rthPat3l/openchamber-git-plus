@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git, repository, temporaryFolder, write } from '../service/harness.ts';
-import { commitFile, commitMenu, expect, open, test, writeCommitMessage } from './fixtures.ts';
+import { commitFile, expect, open, test, writeCommitMessage } from './fixtures.ts';
 
 /** The service commits with the user's own Git settings, so each repository brings them. */
 function identify(repo: string): string {
@@ -332,8 +332,8 @@ test('commits with the button, then with Ctrl+Enter', async ({ page }) => {
   git(repo, 'add', 'a.txt');
   await open(page, repo);
   await expect(page.getByTestId('changes-group-toggle-staged')).toContainText('1');
-  // The staged heading serves for both.
-  await expect(page.getByTestId('commit-hint')).toHaveCount(0);
+  await expect(page.getByTestId('commit-hint')).toHaveText('1 staged');
+  await expect(page.getByTestId('commit-collapse-button')).toBeVisible();
   await expect(page.getByTestId('commit-button')).toBeDisabled();
 
   await message(page).fill('first');
@@ -381,24 +381,22 @@ test('a failing hook keeps the message and shows its output, and can be skipped'
   expect((await page.evaluate(() => window.harness.clipboard))[0]).toContain('lint says no');
   expect(commitCount(repo)).toBe(1);
 
-  const skipping = page.getByTestId('commit-skip-hooks-clear-button');
-  await commitMenu(page, 'commit-menu-skip-hooks-button');
-  await skipping.click();
-  await expect(skipping).toHaveCount(0);
-  await commitMenu(page, 'commit-menu-skip-hooks-button');
-  await expect(skipping).toBeVisible();
+  const skipping = page.getByRole('checkbox', { name: 'Skip hooks' });
+  await expect(skipping).not.toBeChecked();
+  await skipping.check();
+  await expect(skipping).toBeChecked();
   await page.getByTestId('commit-button').click();
   await expect.poll(() => lastMessage(repo)).toBe('try');
 
   // The next commit runs the hooks again, and an amend can skip them too.
   await page.getByTestId('commit-expand-button').click();
-  await expect(skipping).toHaveCount(0);
+  await expect(skipping).not.toBeChecked();
   await page.getByRole('checkbox', { name: 'Amend last commit' }).click();
   await message(page).fill('try again');
   await page.getByTestId('commit-button').click();
   await expect(page.getByTestId('commit-error')).toContainText('lint says no');
   await expect(message(page)).toHaveValue('try again');
-  await commitMenu(page, 'commit-menu-skip-hooks-button');
+  await skipping.check();
   await page.getByTestId('commit-button').click();
   await expect.poll(() => lastMessage(repo)).toBe('try again');
   expect(commitCount(repo)).toBe(2);
@@ -415,7 +413,7 @@ test('a merge can be finished without its hooks', async ({ page }) => {
 
   await page.getByTestId('commit-button').click();
   await expect(page.getByTestId('commit-error')).toContainText('lint says no');
-  await commitMenu(page, 'commit-menu-skip-hooks-button');
+  await page.getByRole('checkbox', { name: 'Skip hooks' }).check();
   await page.getByTestId('commit-button').click();
   await expect(page.getByTestId('operation-banner')).toHaveCount(0);
   expect(git(repo, 'show', '-s', '--format=%P').trim().split(' ')).toHaveLength(2);
@@ -875,7 +873,12 @@ test('the commit form starts collapsed while idle and follows staged work', asyn
   await row(page, 'unstaged', 'a.txt').hover();
   await page.getByTestId('changes-file-stage-button-a.txt').click();
   await expect(page.getByTestId('commit-box')).toBeVisible();
-  await expect(page.getByTestId('commit-collapse-button')).toHaveCount(0);
+  await page.getByTestId('commit-collapse-button').click();
+  await expect(expand).toBeVisible();
+  await expect(expand).toContainText('1 staged');
+  await expect(expand).toBeFocused();
+  await expand.click();
+  await expect(page.getByTestId('commit-box')).toBeVisible();
 
   await row(page, 'staged', 'a.txt').hover();
   await page.getByTestId('changes-file-unstage-button-a.txt').click();
@@ -914,7 +917,7 @@ test('a filter shows how many files the commit takes', async ({ page }) => {
   await expect(page.getByTestId('commit-hint')).toHaveText('3 staged');
 });
 
-test('Skip hooks is a setting of the commit menu, and its chip goes while a conflict cannot be committed', async ({ page }) => {
+test('Skip hooks sits beside Amend as a checkbox, and goes while a conflict cannot be committed', async ({ page }) => {
   const repo = identify(repository({ 'a.txt': 'a\n' }));
   git(repo, 'switch', '-qc', 'topic');
   commitFile(repo, 'a.txt', 'topic\n');
@@ -922,21 +925,14 @@ test('Skip hooks is a setting of the commit menu, and its chip goes while a conf
   commitFile(repo, 'a.txt', 'main\n');
   await open(page, repo);
   await writeCommitMessage(page, 'later');
-  const options = page.getByTestId('commit-menu');
-  const item = page.getByRole('menuitemcheckbox', { name: 'Skip hooks' });
-  await expect(options).toHaveAttribute('aria-expanded', 'false');
-  await options.click();
-  await expect(options).toHaveAttribute('aria-expanded', 'true');
-  await expect(item).toHaveAttribute('aria-checked', 'false');
-  await item.click();
-  await options.click();
-  await expect(item).toHaveAttribute('aria-checked', 'true');
-  await page.keyboard.press('Escape');
-  const chip = page.getByTestId('commit-skip-hooks-clear-button');
-  await expect(chip).toHaveAccessibleName('Hooks skipped. Run hooks again');
+  await expect(page.getByRole('checkbox', { name: 'Amend last commit' })).toBeVisible();
+  const skip = page.getByRole('checkbox', { name: 'Skip hooks' });
+  await expect(skip).not.toBeChecked();
+  await skip.check();
+  await expect(skip).toBeChecked();
 
   git(repo, 'merge', '-q', 'topic');
 
   await expect(page.getByTestId('changes-file-row-conflicted-a.txt')).toBeVisible();
-  await expect(chip).toHaveCount(0);
+  await expect(skip).toHaveCount(0);
 });

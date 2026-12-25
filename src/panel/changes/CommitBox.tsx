@@ -35,8 +35,6 @@ export function CommitBox(props: {
   onHeight: (height: number | null) => void;
   /** Another view covers it, where it cannot be measured. */
   isHidden: boolean;
-  /** The staged files stand right above it, so their heading serves for both. */
-  isBelowStaged: boolean;
 }) {
   const { host, repos, shown, isBusy, actions, draft, setDraft, sync, height: storedHeight, onHeight } = props;
   const [amending, setAmend] = useState<Amend>();
@@ -109,8 +107,7 @@ export function CommitBox(props: {
     if (previous === 0 && stagedCount > 0) setCollapse('open');
     else if (previous > 0 && stagedCount === 0 && !message.trim()) setCollapse('auto');
   }
-  const needsHead = !props.isBelowStaged || operation !== null || conflicted.length > 0 || open.length > 0;
-  const isCollapsed = needsHead && (collapse === 'collapsed' || (collapse === 'auto' && !isFormFocused && isIdle && stagedCount === 0 && !message.trim()));
+  const isCollapsed = collapse === 'collapsed' || (collapse === 'auto' && !isFormFocused && isIdle && stagedCount === 0 && !message.trim());
   const height = draggedHeight ?? storedHeight;
 
   useLayoutEffect(() => {
@@ -276,12 +273,9 @@ export function CommitBox(props: {
   const canPush = canCommit && !amend && committing.every(({ state }) => state.head.branch !== null && state.operation === null);
   // A step without a message goes on through Git itself, which cannot skip hooks. A conflict cannot be committed yet.
   const canSkipHooks = !operation || (operation.message !== null && conflicted.length === 0);
-  const options: MenuItem[] = [
-    ...(operation ? [] : [{ id: 'push', testId: 'commit-menu-push-button', label: 'Commit and push', isDisabled: !canPush, onPick: () => run(true) }]),
-    ...(canSkipHooks
-      ? [{ id: 'skip-hooks', startsGroup: !operation, testId: 'commit-menu-skip-hooks-button', label: 'Skip hooks', isChecked: isSkippingHooks, hint: isSkippingHooks ? '✓' : undefined, isDisabled: isBusy, onPick: () => setSkippingHooks(!isSkippingHooks) }]
-      : []),
-  ];
+  const options: MenuItem[] = operation
+    ? []
+    : [{ id: 'push', testId: 'commit-menu-push-button', label: 'Commit and push', isDisabled: !canPush, onPick: () => run(true) }];
   const sized: CSSProperties & { '--commit-height'?: string } = height === null ? {} : { '--commit-height': `${height}px` };
 
   if (isCollapsed) {
@@ -328,29 +322,27 @@ export function CommitBox(props: {
           if (!(next instanceof Node && event.currentTarget.contains(next))) setFormFocused(false);
         }}
       >
-        {needsHead ? (
-          <div className="commit-head">
-            <h3>{title}</h3>
-            <span className="commit-hint muted" data-testid="commit-hint" title={hint}>
-              {hint}
-            </span>
-            <button
-              type="button"
-              className="commit-collapse-button"
-              data-testid="commit-collapse-button"
-              aria-label="Collapse commit form"
-              aria-expanded={true}
-              title="Collapse commit form"
-              onClick={() => {
-                setFormFocused(false);
-                focusAfterCollapse.current = true;
-                setCollapse('collapsed');
-              }}
-            >
-              <RiArrowDownSLine aria-hidden="true" />
-            </button>
-          </div>
-        ) : null}
+        <div className="commit-head">
+          <h3>{title}</h3>
+          <span className="commit-hint muted" data-testid="commit-hint" title={hint}>
+            {hint}
+          </span>
+          <button
+            type="button"
+            className="commit-collapse-button"
+            data-testid="commit-collapse-button"
+            aria-label="Collapse commit form"
+            aria-expanded={true}
+            title="Collapse commit form"
+            onClick={() => {
+              setFormFocused(false);
+              focusAfterCollapse.current = true;
+              setCollapse('collapsed');
+            }}
+          >
+            <RiArrowDownSLine aria-hidden="true" />
+          </button>
+        </div>
         {failures.length > 0 ? (
           <div className="commit-failure" data-testid="commit-error" role="alert">
             <IconButton testId="commit-error-dismiss-button" label="Dismiss" onClick={() => setFailures([])}>
@@ -389,11 +381,8 @@ export function CommitBox(props: {
                 onChange={(isChecked) => (isChecked ? void startAmend() : setAmend(undefined))}
               />
             ) : null}
-            {isSkippingHooks && canSkipHooks ? (
-              <button type="button" className="commit-mode" data-testid="commit-skip-hooks-clear-button" aria-label="Hooks skipped. Run hooks again" title="Run hooks again" disabled={isBusy} onClick={() => setSkippingHooks(false)}>
-                Hooks skipped
-                <RiCloseLine aria-hidden="true" />
-              </button>
+            {canSkipHooks ? (
+              <Checkbox testId="commit-skip-hooks-checkbox" label="Skip hooks" checked={isSkippingHooks} disabled={isBusy} onChange={setSkippingHooks} />
             ) : null}
           </div>
           <textarea

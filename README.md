@@ -2,7 +2,7 @@
 
 A Git client inside [OpenChamber](https://github.com/openchamber/openchamber). Review what your agent changed, stage parts of it, commit, push, read history and resolve conflicts without leaving the app.
 
-![A file with changes, side by side, next to the list of staged and changed files](docs/images/changes.png)
+![A file with changes, side by side, next to the list of staged and changed files and the commit form](docs/images/changes.png)
 
 ## Requirements
 
@@ -26,7 +26,7 @@ Choose a project in OpenChamber, then open Git+ in one of two places:
 - Git+ under Pages in the left sidebar has the full workspace, with the file list beside the diff. In OpenChamber 2.7.0 it is in the `⋯` menu of that sidebar instead.
 - The second branch icon in the bar on the right opens Git+ as a panel beside your chat. The first one is OpenChamber's own Git tab. The number on the Git+ icon is how many files are changed. It appears once the panel has loaded, and opening the panel clears it.
 
-Select a file to see its diff. In the side by side view, `«` stages a block and `»` discards it. In a staged file `»` unstages it. To act on single lines, click their numbers, and Shift click to take a range. Write a message and press Ctrl or Cmd plus Enter to commit.
+Select a file to see its diff. In the side by side view, `«` stages a block and `»` discards it. In a staged file `»` unstages it. To act on single lines, click their numbers, and Shift click to take a range. Write a message and press Ctrl or Cmd plus Enter to commit. The commit form folds into one row while nothing is staged or written.
 
 ## What it does
 
@@ -34,7 +34,7 @@ Select a file to see its diff. In the side by side view, `«` stages a block and
 | --- | --- |
 | Changes | Stage, unstage or discard files, blocks and single lines, and undo a discard of a block or lines |
 | Diffs | Unified or side by side, with syntax colours, and line wrapping. Blame shows who last changed each line. Side by side has a map of the changes on the scrollbar. Whitespace changes can be hidden, and Ctrl or Cmd plus F finds text. A changed picture shows its old and new version |
-| Commit | Amend, skip hooks, commit and push, or generate a message with your Small Model |
+| Commit | Fold the form while idle, amend the last commit or skip hooks with checkboxes, commit and push, or generate a message with your Small Model |
 | Sync | Fetch, on request or every 10 minutes, pull, push, publish, and force push after seeing which commits it replaces |
 | Branches | Search, create, rename, delete, switch, merge and rebase. The Compare tab shows everything your branch changes against another one |
 | Stashes | Stash everything or one file, then apply it and keep or delete the stash |
