@@ -1,0 +1,3 @@
+{
+  "ignorePatterns": ["panel/main.js", "service/main.js"]
+}

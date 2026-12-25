@@ -1,0 +1,516 @@
+import type { Page } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { git, repository, setAuthor, temporaryFolder, write } from '../service/harness.ts';
+import { commitFile, expect, head, headerMenu, open, press, test, withRemote } from './fixtures.ts';
+
+const short = (repo: string, ref = 'HEAD') => head(repo, ref).slice(0, 7);
+const row = (page: Page, oid: string) => page.getByTestId(`history-commit-row-${oid}`);
+const history = (page: Page) => page.getByTestId('view-tab-history').click();
+const act = async (page: Page, oid: string, action: string) => {
+  await row(page, oid).click({ button: 'right' });
+  await page.getByTestId(`history-menu-${action}-button`).click();
+};
+const status = (repo: string) => git(repo, 'status', '--porcelain').trimEnd();
+
+/** `main` with three commits, each changing its own file. */
+function simple(): string {
+  const repo = repository({ 'a.txt': 'a\n' });
+  setAuthor(repo);
+  commitFile(repo, 'b.txt', 'b\n', 'add b');
+  commitFile(repo, 'c.txt', 'c\n', 'add c');
+  return repo;
+}
+
+/** Adds commits that change no file, without a commit command for each one. */
+function addSteps(repo: string, count: number): void {
+  const tree = git(repo, 'rev-parse', 'HEAD^{tree}').trim();
+  let parent = head(repo);
+  for (let index = 0; index < count; index += 1) parent = git(repo, 'commit-tree', tree, '-p', parent, '-m', `step ${index}`).trim();
+  git(repo, 'reset', '-q', '--hard', parent);
+}
+
+function withMerge(): string {
+  const repo = simple();
+  git(repo, 'switch', '-qc', 'side');
+  commitFile(repo, 'side.txt', 's\n', 'side work');
+  git(repo, 'switch', '-q', 'main');
+  commitFile(repo, 'main.txt', 'm\n', 'main work');
+  git(repo, 'merge', '-q', '--no-edit', 'side');
+  return repo;
+}
+
+test('shows the commits of the branch, and a commit with its files and diff', async ({ page, viewport }) => {
+  const repo = simple();
+  git(repo, 'commit', '-q', '--allow-empty', '--amend', '-m', 'add c\n\nWhy it was added');
+  await open(page, repo);
+
+  await history(page);
+
+  await expect(page.getByTestId('commit-box')).toBeHidden();
+  await expect(page.locator('.commit-subject')).toHaveText(['add c', 'add b', 'base']);
+  await expect(page.locator('.history-day')).toHaveText(['Today']);
+  await row(page, short(repo)).click();
+  await expect(page.getByTestId('commit-subject')).toHaveText('add c');
+  await expect(page.getByTestId('commit-body')).toHaveText('Why it was added');
+  await expect(page.getByTestId('commit-file-count')).toContainText('1 file changed');
+  const isNarrow = (viewport?.width ?? 0) < 600;
+  if (isNarrow) await page.getByTestId('commit-file-row-c.txt').click();
+  await expect(page.getByTestId('diff-view-unified')).toContainText('c');
+  await expect(page.getByTestId('diff-stage-button')).toHaveCount(0);
+  await expect(page.getByTestId('diff-block-stage-button-0')).toHaveCount(0);
+
+  if (isNarrow) {
+    await page.getByTestId('diff-back-button').click();
+    await expect(page.getByTestId('commit-files')).toBeVisible();
+    await page.getByTestId('commit-back-button').click();
+  }
+  await page.getByTestId('view-tab-changes').click();
+  await expect(page.getByTestId('commit-expand-button')).toBeVisible();
+});
+
+test('the commit stands under the history, and the diff has the whole other side', async ({ page, viewport }) => {
+  test.skip((viewport?.width ?? 0) < 600, 'a narrow frame shows one part at a time');
+  const repo = simple();
+  git(repo, 'commit', '-q', '--allow-empty', '-m', `empty\n\n${'A long line of the message.\n'.repeat(60)}`);
+  commitFile(repo, 'd.txt', 'd\n', `add d\n\n${'A long line of the message.\n'.repeat(60)}`);
+  await open(page, repo);
+  await history(page);
+  await row(page, short(repo)).click();
+  await expect(page.getByTestId('diff-view-unified')).toBeVisible();
+
+  const box = async (testId: string) => (await page.getByTestId(testId).boundingBox()) ?? { x: 0, y: 0, width: 0, height: 0 };
+  const [list, commit, diff] = [await box('history-list'), await box('commit-pane'), await box('diff-pane')];
+  expect(commit.y).toBeGreaterThanOrEqual(list.y + list.height);
+  expect(diff.x).toBeGreaterThanOrEqual(commit.x + commit.width);
+  expect([diff.y, diff.height]).toEqual([0, viewport?.height]);
+  await expect(row(page, short(repo))).toBeInViewport({ ratio: 1 });
+  // However long the message is.
+  await expect(page.getByTestId('commit-file-row-d.txt')).toBeInViewport({ ratio: 1 });
+
+  const edge = await box('commit-details-resizer');
+  await page.mouse.move(edge.x + 50, edge.y + 4);
+  await page.mouse.down();
+  await page.mouse.move(edge.x + 50, edge.y - 60);
+  await page.mouse.up();
+  expect((await box('commit-pane')).height).toBeGreaterThan(commit.height + 50);
+
+  await row(page, short(repo, 'HEAD~1')).click();
+  await expect(page.getByTestId('commit-pane')).toContainText('This commit changes no files.');
+  await expect(page.getByTestId('diff-empty')).toBeVisible();
+});
+
+test('loads older commits while scrolling, until the first one', async ({ page }) => {
+  const repo = simple();
+  addSteps(repo, 250);
+  await open(page, repo);
+  await history(page);
+  await expect(async () => {
+    await page.getByTestId('history-list').evaluate((list) => list.scrollTo({ top: list.scrollHeight }));
+    await expect(page.getByTestId('history-end')).toBeInViewport({ timeout: 200 });
+  }).toPass();
+
+  await expect(page.locator('.commit-subject').last()).toHaveText('base');
+
+  // Further down, a new commit is offered instead of moving the rows.
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'brand new');
+  await page.getByTestId('history-newest-button').click();
+  await expect(page.locator('.commit-subject').first()).toHaveText('brand new');
+});
+
+test('searches and filters, and hides the branch lines meanwhile', async ({ page }) => {
+  const repo = withMerge();
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'by riya', '--author=Riya Shah <r@example.invalid>');
+  await open(page, repo);
+  await history(page);
+  await expect(page.locator('.commit-row > .graph')).toHaveCount(7);
+
+  await page.getByTestId('history-search').locator('input').fill('SIDE WORK');
+  await expect(page.locator('.commit-subject')).toHaveText(['side work']);
+  await expect(page.locator('.graph')).toHaveCount(0);
+  await expect(page.getByTestId('history-footer')).toContainText('1 matching commit');
+
+  await page.getByTestId('history-search').locator('input').fill('nothing like it');
+  await page.getByTestId('history-clear-button').click();
+  await expect(page.locator('.commit-subject')).toHaveCount(7);
+
+  await page.getByTestId('history-author-select').getByRole('button').first().click();
+  await expect(page.getByRole('option', { name: 'Riya Shah' })).toBeInViewport({ ratio: 1 });
+  await page.getByRole('option', { name: 'Riya Shah' }).click();
+  await expect(page.locator('.commit-subject')).toHaveText(['by riya']);
+});
+
+test('all branches and one branch can be chosen', async ({ page }) => {
+  const repo = simple();
+  git(repo, 'switch', '-qc', 'side', 'HEAD~1');
+  commitFile(repo, 'side.txt', 's\n', 'side work');
+  git(repo, 'switch', '-q', 'main');
+  await open(page, repo);
+  await history(page);
+  await expect(page.locator('.commit-subject')).toHaveText(['add c', 'add b', 'base']);
+  const choose = async (name: string) => {
+    await page.getByTestId('history-scope-select').getByRole('button').first().click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+
+  await choose('All branches');
+  await expect(row(page, short(repo, 'side'))).toBeVisible();
+  await act(page, short(repo, 'side'), 'cherry-pick');
+  await expect(page.getByTestId('cherry-pick-dialog')).toContainText('Copies “side work” onto main.');
+  await press(page, 'cherry-pick-dialog-confirm');
+  await expect.poll(() => git(repo, 'log', '-1', '--format=%s', 'main').trim()).toBe('side work');
+
+  await choose('side');
+  await expect(row(page, short(repo, 'side'))).toBeVisible();
+  await expect(row(page, short(repo, 'main'))).toHaveCount(0);
+});
+
+test('marks what is not pushed, and offers undo only for that', async ({ page }) => {
+  const { repo } = withRemote();
+  const base = short(repo);
+  commitFile(repo, 'b.txt', 'b\n', 'add b');
+  const top = short(repo);
+  await open(page, repo);
+  await history(page);
+
+  await expect(page.getByTestId(`history-unpushed-${top}`)).toBeVisible();
+  await expect(page.getByTestId(`history-unpushed-${base}`)).toHaveCount(0);
+  await row(page, base).click({ button: 'right' });
+  // Only the newest commit offers Undo.
+  await expect(page.getByTestId('history-menu-reset-button')).toBeVisible();
+  await expect(page.getByTestId('history-menu-undo-button')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await act(page, top, 'undo');
+  await press(page, 'undo-commit-dialog-confirm');
+
+  await expect(row(page, top)).toHaveCount(0);
+  expect([short(repo), status(repo)]).toEqual([base, 'A  b.txt']);
+  await row(page, base).click({ button: 'right' });
+  await expect(page.getByTestId('history-menu-undo-button')).toBeDisabled();
+});
+
+test('a mixed reset keeps the changes', async ({ page }) => {
+  const repo = simple();
+  const base = short(repo, 'HEAD~2');
+  await open(page, repo);
+  await history(page);
+
+  await act(page, base, 'reset');
+  await expect(page.getByTestId('reset-dialog')).toContainText('2 commits leave this branch.');
+  await press(page, 'reset-dialog-confirm');
+
+  await expect(page.locator('.commit-subject')).toHaveText(['base']);
+  expect(status(repo)).toBe('?? b.txt\n?? c.txt');
+});
+
+test('a hard reset names the files it destroys and stashes them unless told not to', async ({ page }) => {
+  const repo = simple();
+  const base = short(repo, 'HEAD~2');
+  write(repo, 'a.txt', 'mine\n');
+  await open(page, repo);
+  await history(page);
+
+  await act(page, base, 'reset');
+  await page.getByTestId('reset-dialog-field-mode-hard').check();
+  await press(page, 'reset-dialog-confirm');
+  await expect(page.getByTestId('dialog-files')).toHaveText('a.txt');
+  expect(short(repo)).not.toBe(base);
+  await press(page, 'reset-hard-dialog-confirm');
+
+  await expect.poll(() => [short(repo), status(repo)]).toEqual([base, '']);
+  expect(git(repo, 'show', 'stash@{0}:a.txt')).toBe('mine\n');
+});
+
+test('reverts a commit from the Actions menu, and one that conflicts shows the banner', async ({ page, viewport }) => {
+  const repo = simple();
+  await open(page, repo);
+  await history(page);
+  await row(page, short(repo)).click();
+  await page.getByTestId('commit-actions-menu').getByRole('button').first().click();
+  await page.getByRole('menuitem', { name: 'Revert commit' }).click();
+  await press(page, 'revert-dialog-confirm');
+  await expect.poll(() => git(repo, 'log', '-1', '--format=%s').trim()).toBe('Revert "add c"');
+
+  commitFile(repo, 'a.txt', 'second\n', 'second');
+  const second = short(repo);
+  commitFile(repo, 'a.txt', 'third\n', 'third');
+  if ((viewport?.width ?? 0) < 600) await page.getByTestId('commit-back-button').click();
+  await act(page, second, 'revert');
+  await press(page, 'revert-dialog-confirm');
+  await expect(page.getByTestId('operation-banner')).toContainText(`Reverting ${second}`);
+  await expect(page.locator('dialog')).toHaveCount(0);
+});
+
+test('checks out a commit, and makes a branch from one', async ({ page }) => {
+  const repo = simple();
+  const middle = short(repo, 'HEAD~1');
+  await open(page, repo);
+  await history(page);
+
+  await act(page, middle, 'checkout');
+  await press(page, 'checkout-dialog-confirm');
+  await expect(page.getByTestId('detached-banner')).toContainText(middle);
+
+  await act(page, middle, 'branch');
+  await expect(page.getByTestId('create-branch-dialog')).toContainText(`It starts at ${middle}`);
+  await page.getByTestId('create-branch-dialog-field-name').fill('fix');
+  await press(page, 'create-branch-dialog-confirm');
+  await expect(page.getByTestId('branch-name')).toHaveText('fix');
+  expect(short(repo, 'fix')).toBe(middle);
+
+  await act(page, middle, 'copy-message');
+  await expect.poll(() => page.evaluate(() => window.harness.clipboard)).toEqual(['add b']);
+});
+
+test('a merge is compared with either parent', async ({ page }) => {
+  const repo = withMerge();
+  await open(page, repo);
+  await history(page);
+  await row(page, short(repo)).click();
+  await expect(page.getByTestId('commit-file-row-side.txt')).toBeVisible();
+
+  await page.getByTestId('commit-parent-select').getByRole('button').first().click();
+  await page.getByRole('option', { name: `Against ${short(repo, 'side')}` }).click();
+
+  await expect(page.getByTestId('commit-file-row-main.txt')).toBeVisible();
+  await expect(page.getByTestId('commit-file-row-side.txt')).toHaveCount(0);
+});
+
+test('a commit with many files shows 200, more on request, and filters them', async ({ page }) => {
+  const repo = simple();
+  for (let index = 0; index < 230; index += 1) write(repo, `f/${String(index).padStart(3, '0')}.txt`, 'x\n');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', 'many');
+  await open(page, repo);
+  await history(page);
+  await row(page, short(repo)).click();
+  await expect(page.getByTestId('commit-more-files')).toContainText('200 of 230 are listed.');
+
+  await page.getByTestId('commit-more-files-button').click();
+  await expect(page.getByTestId('commit-file-row-f/229.txt')).toBeAttached();
+  await page.getByTestId('commit-file-filter').locator('input').fill('22');
+  await expect(page.getByTestId('commit-files').getByRole('button')).toHaveCount(12);
+});
+
+test('a truncated history can be fetched in full', async ({ page }) => {
+  const source = simple();
+  const clone = temporaryFolder();
+  git(clone, 'clone', '-q', '--depth', '1', `file://${source}`, '.');
+  await open(page, clone);
+  await history(page);
+
+  await page.getByTestId('history-fetch-all-button').getByRole('button').click();
+
+  await expect(page.locator('.commit-subject')).toHaveText(['add c', 'add b', 'base']);
+});
+
+test('arrow keys step through the commits', async ({ page, viewport }) => {
+  const repo = simple();
+  await open(page, repo);
+  await history(page);
+  await row(page, short(repo)).focus();
+
+  await page.keyboard.press('ArrowDown');
+
+  await expect(row(page, short(repo, 'HEAD~1'))).toBeFocused();
+  // Beside the list the commit follows. On a narrow frame Enter opens it.
+  if ((viewport?.width ?? 0) < 600) await page.keyboard.press('Enter');
+  await expect(page.getByTestId('commit-subject')).toHaveText('add b');
+});
+
+test('with several repositories, the tabs follow the picked repository and keep its controls', async ({ page }) => {
+  const folder = temporaryFolder();
+  for (const name of ['web', 'api']) {
+    const repo = join(folder, name);
+    mkdirSync(repo);
+    git(repo, 'init', '-q');
+    setAuthor(repo);
+    commitFile(repo, 'app.txt', `${name}\n`, `start ${name}`);
+    write(repo, 'app.txt', `${name} changed\n`);
+  }
+  await open(page, folder);
+  await expect(page.getByTestId('changes-list')).toBeVisible();
+  await expect(page.getByTestId('view-tab-history')).toBeVisible();
+  const picker = page.getByTestId('view-repo-select');
+  // The list of changes shows every repository, so it has no picker.
+  await expect(picker).toHaveCount(0);
+
+  await page.getByTestId('changes-repo-toggle-unstaged-api').click({ button: 'right' });
+  await page.getByTestId('repo-menu-history-button').click();
+
+  await expect(picker).toContainText('api');
+  await expect(picker.getByRole('button')).toHaveAccessibleName('Repository: api');
+  await expect(page.locator('.commit-subject')).toHaveText(['start api']);
+  await expect(page.getByTestId('view-tab-history')).toBeFocused();
+  await expect(page.getByTestId('branch-menu-button')).toBeVisible();
+  await press(page, 'header-menu');
+  await expect(page.getByRole('menuitem', { name: 'Fetch all remotes' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await picker.getByRole('button').click();
+  await page.getByRole('option', { name: /^web/ }).click();
+  await expect(picker).toContainText('web');
+  await expect(picker.getByRole('button')).toHaveAccessibleName('Repository: web');
+  await expect(page.locator('.commit-subject')).toHaveText(['start web']);
+  await expect(page.getByTestId('view-tab-history')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('sync-publish-button')).toBeVisible();
+
+  await page.getByTestId('view-tab-changes').click();
+  await expect(page.getByTestId('changes-repo-toggle-unstaged-web')).toBeVisible();
+  await page.getByTestId('header-menu').getByRole('button').click();
+  // With every repository in view, each one's row holds its actions.
+  await expect(page.getByRole('menuitem', { name: 'Fetch all remotes' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+});
+
+test('a failed read keeps the loaded commits and can be retried', async ({ page }) => {
+  await open(page, simple());
+  let isBroken = true;
+  await page.route('**/service/log', (route) =>
+    isBroken ? route.fulfill({ json: { status: 400, body: JSON.stringify({ error: { code: 'GIT_FAILED', message: 'git log was stopped' } }) } }) : route.continue(),
+  );
+  await history(page);
+  await expect(page.getByTestId('history-error')).toContainText('git log was stopped');
+
+  isBroken = false;
+  await press(page, 'history-retry-button');
+
+  await expect(page.locator('.commit-subject')).toHaveCount(3);
+});
+
+test('a filter that failed is asked for again, and is never added to the commits before it', async ({ page }) => {
+  const repo = simple();
+  addSteps(repo, 120);
+  await open(page, repo);
+  await history(page);
+  await expect(page.locator('.commit-row').first()).toBeVisible();
+  let isBroken = true;
+  await page.route('**/service/log', (route) =>
+    isBroken ? route.fulfill({ json: { status: 400, body: JSON.stringify({ error: { code: 'GIT_FAILED', message: 'too slow' } }) } }) : route.continue(),
+  );
+  await page.getByTestId('history-search').locator('input').fill('add c');
+  await expect(page.getByTestId('history-error')).toBeAttached();
+  isBroken = false;
+  await page.getByTestId('history-retry-button').scrollIntoViewIfNeeded();
+  await press(page, 'history-retry-button');
+
+  await expect(page.locator('.commit-subject')).toHaveText(['add c']);
+  await expect(page.getByTestId('history-footer')).toContainText('1 matching commit');
+});
+
+test('a branch that moves elsewhere shows, and an open commit follows a push', async ({ page }) => {
+  const { repo } = withRemote();
+  commitFile(repo, 'b.txt', 'b\n', 'add b');
+  const top = short(repo);
+  await open(page, repo);
+  await history(page);
+  await row(page, top).click();
+  const undo = page.getByRole('menuitem', { name: 'Undo last commit' });
+  await page.getByTestId('commit-actions-menu').getByRole('button').first().click();
+  await expect(undo).toBeEnabled();
+  await page.keyboard.press('Escape');
+
+  git(repo, 'push', '-q', 'origin', 'main');
+  git(repo, 'branch', 'made-elsewhere');
+
+  await expect(page.locator('.commit-row .refs').first()).toHaveAttribute('title', /made-elsewhere/, { timeout: 8000 });
+  await page.getByTestId('commit-actions-menu').getByRole('button').first().click();
+  await expect(undo).toBeDisabled();
+});
+
+for (const [width, height] of [[320, 700], [626, 700], [626, 160]] as const) {
+  test(`the history fits a ${width} by ${height} px frame`, async ({ page, viewport }) => {
+    test.skip((viewport?.width ?? 0) < 600, 'the size is set here, so one project is enough');
+    await page.setViewportSize({ width, height });
+    const repo = withMerge();
+    git(repo, 'branch', 'a-very-long-branch-name-that-has-to-shorten-somewhere-in-the-row');
+    await open(page, repo);
+    const inside = (testId: string) => expect(page.getByTestId(testId)).toBeInViewport({ ratio: 1 });
+    if (height > 300) await history(page);
+    else await headerMenu(page, 'History');
+    for (const id of ['view-tab-changes', 'view-tab-stashes']) await inside(id);
+    // A low dock leaves the room to the commits.
+    if (height > 300) await inside('history-search');
+    await inside(`history-commit-row-${short(repo)}`);
+
+    await row(page, short(repo)).click();
+    await inside('commit-actions-menu');
+    await page.getByTestId('commit-file-row-side.txt').scrollIntoViewIfNeeded();
+    await page.getByTestId('commit-file-row-side.txt').click();
+    await expect(page.getByTestId('diff-view-unified')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  });
+}
+
+test('a soft reset leaves the changes staged', async ({ page }) => {
+  const repo = simple();
+  const base = short(repo, 'HEAD~2');
+  await open(page, repo);
+  await history(page);
+
+  await act(page, base, 'reset');
+  await expect(page.getByTestId('reset-dialog-field-mode-mixed')).toBeChecked();
+  await page.getByTestId('reset-dialog-field-mode-soft').check();
+  await press(page, 'reset-dialog-confirm');
+
+  await expect(page.locator('.commit-subject')).toHaveText(['base']);
+  expect(status(repo)).toBe('A  b.txt\nA  c.txt');
+});
+
+test('branch lines run on through the headings', async ({ page }) => {
+  const committed = (date: string, run: () => void) => {
+    process.env.GIT_COMMITTER_DATE = date;
+    try {
+      run();
+    } finally {
+      delete process.env.GIT_COMMITTER_DATE;
+    }
+  };
+  const repo = repository();
+  setAuthor(repo);
+  committed('2020-01-10T12:00:00', () => {
+    commitFile(repo, 'a.txt', 'a\n', 'base');
+    git(repo, 'switch', '-qc', 'side');
+    commitFile(repo, 'side.txt', 's\n', 'side work');
+    git(repo, 'switch', '-q', 'main');
+  });
+  committed('2020-03-10T12:00:00', () => {
+    commitFile(repo, 'main.txt', 'm\n', 'main work');
+    git(repo, 'merge', '-q', '--no-edit', 'side');
+  });
+  await open(page, repo);
+  await history(page);
+  await expect(page.locator('.commit-row')).toHaveCount(4);
+
+  // The side branch is still open where January begins, beside the line of `main`.
+  const headings = page.locator('.history-day');
+  await expect(headings).toHaveText(['March 2020', 'January 2020']);
+  await expect(headings.nth(1).locator('.graph path')).toHaveCount(2);
+});
+
+test('a commit message shows as it was written', async ({ page }) => {
+  const repo = simple();
+  git(repo, 'commit', '-q', '--allow-empty', '-m', 'trailers', '-m', 'Signed-off-by: A <a@example.invalid>\nReviewed-by: B <b@example.invalid>');
+  await open(page, repo);
+  await history(page);
+
+  await row(page, short(repo)).click();
+
+  await expect.poll(() => page.getByTestId('commit-body').innerText()).toBe('Signed-off-by: A <a@example.invalid>\nReviewed-by: B <b@example.invalid>');
+});
+
+test('a reset to the newest commit says that only uncommitted changes are affected', async ({ page }) => {
+  const repo = simple();
+  write(repo, 'a.txt', 'mine\n');
+  git(repo, 'add', 'a.txt');
+  await open(page, repo);
+  await history(page);
+
+  await act(page, short(repo), 'reset');
+
+  const dialog = page.getByTestId('reset-dialog');
+  await expect(dialog).toContainText('No commit leaves this branch. Only uncommitted changes are affected.');
+  await expect(dialog).toContainText('Leave them as they are');
+  await press(page, 'reset-dialog-confirm');
+  await expect.poll(() => status(repo)).toBe(' M a.txt');
+});

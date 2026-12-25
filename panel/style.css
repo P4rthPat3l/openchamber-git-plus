@@ -1,0 +1,3941 @@
+/* Colours, fonts and radius come from the host theme, set on <html> by the SDK.
+   Shapes follow OpenChamber's own Git tab. Sizes are its pixel values over 14, so they follow the interface font size. */
+:root {
+  --edge: color-mix(in srgb, var(--oc-border) 70%, transparent);
+  --edge-muted: color-mix(in srgb, var(--oc-border) 40%, transparent);
+  /* What goes into the next commit: the staged files and the commit box. */
+  --raised: color-mix(in srgb, var(--oc-elevated) 75%, var(--oc-bg));
+  --focus-fill: linear-gradient(var(--oc-hover), var(--oc-hover));
+  --text-label: calc(13.5rem / 14);
+  --text-meta: calc(12.5rem / 14);
+  --text-micro: calc(12rem / 14);
+
+  --added-row: color-mix(in srgb, var(--oc-success) 10%, var(--oc-bg));
+  --added-number: color-mix(in srgb, var(--oc-success) 24%, var(--oc-bg));
+  --added-word: color-mix(in srgb, var(--oc-success) 14%, transparent);
+  --deleted-row: color-mix(in srgb, var(--oc-error) 8.5%, var(--oc-bg));
+  --deleted-number: color-mix(in srgb, var(--oc-error) 22%, var(--oc-bg));
+  --deleted-word: color-mix(in srgb, var(--oc-error) 14%, transparent);
+  --changed-row: color-mix(in srgb, var(--oc-info) 12%, var(--oc-bg));
+  --changed-number: color-mix(in srgb, var(--oc-info) 30%, var(--oc-bg));
+  --changed-word: color-mix(in srgb, var(--oc-info) 34%, transparent);
+}
+
+/* The host's tinted text colours are near grey. On dark its status colours are lifted, and on light lowered until they can be read. */
+:root {
+  --file-changed: oklch(from var(--oc-info) calc(l + 0.12) calc(c * 1.35) h);
+  --file-added: oklch(from var(--oc-success) calc(l + 0.12) calc(c * 1.35) h);
+  --file-new: oklch(from var(--oc-error) calc(l + 0.12) calc(c * 1.35) h);
+  --count-added: var(--oc-success);
+  --count-removed: var(--oc-error);
+}
+
+:root[data-oc-theme='light'] {
+  --file-changed: oklch(from var(--oc-info) 0.48 calc(c * 1.1) h);
+  --file-added: oklch(from var(--oc-success) 0.47 c h);
+  --file-new: oklch(from var(--oc-error) 0.5 calc(c * 1.1) h);
+  --count-added: var(--file-added);
+  --count-removed: var(--file-new);
+}
+
+:root[data-oc-theme='light'] {
+  /* Raised surfaces are white here, as the panel is, so this one is a shade darker instead. */
+  --raised: color-mix(in srgb, var(--oc-fg) 4%, var(--oc-bg));
+  --added-row: color-mix(in srgb, var(--oc-success) 9%, var(--oc-bg));
+  --added-number: color-mix(in srgb, var(--oc-success) 22%, var(--oc-bg));
+  --added-word: color-mix(in srgb, var(--oc-success) 10%, transparent);
+  --deleted-row: color-mix(in srgb, var(--oc-error) 6%, var(--oc-bg));
+  --deleted-number: color-mix(in srgb, var(--oc-error) 16%, var(--oc-bg));
+  --deleted-word: color-mix(in srgb, var(--oc-error) 10%, transparent);
+  --changed-row: color-mix(in srgb, var(--oc-info) 9%, var(--oc-bg));
+  --changed-number: color-mix(in srgb, var(--oc-info) 24%, var(--oc-bg));
+  --changed-word: color-mix(in srgb, var(--oc-info) 24%, transparent);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root,
+.app {
+  height: 100%;
+  margin: 0;
+}
+
+/* The kit reserves a scrollbar gutter on the root, which never scrolls here. */
+:root:root {
+  scrollbar-gutter: auto;
+}
+
+body {
+  overflow: hidden;
+  background: var(--oc-bg);
+  line-height: 1.45;
+}
+
+button {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* The app shows keyboard focus as the hover fill, without a ring. */
+button:focus-visible {
+  outline: none;
+  background-image: var(--focus-fill);
+}
+
+/* A commit opened from the lines of a file takes the focus. */
+.pane:focus-visible {
+  outline: none;
+}
+
+.pane:focus-visible > .pane-header {
+  background-image: var(--focus-fill);
+}
+
+p {
+  margin: 0;
+}
+
+svg {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+}
+
+/* Whole pixels, as the app rounds them, or labels of two sizes on one row sit apart. */
+:is(.header-title, .group-row, .file-row, .tree-row, .pane-header),
+:is(.header-title, .group-row, .file-row, .tree-row, .pane-header) span {
+  line-height: round(1.45em, 1px);
+}
+
+.muted {
+  color: var(--oc-muted);
+}
+
+.additions {
+  color: var(--count-added);
+}
+
+.deletions {
+  color: var(--count-removed);
+}
+
+.app {
+  position: relative;
+  display: flex;
+}
+
+/* The kit sizes its text for a 16 px root, and the host gives an extension 14 px. These are the app's sizes. */
+#root :is(.oc-sdk-btn[data-size='sm']:not(.icon-button), .oc-sdk-trigger, .oc-sdk-option, .oc-sdk-banner-title, .oc-sdk-spinner) {
+  font-size: calc(13rem / 14);
+}
+
+#root .oc-sdk-option-hint {
+  font-size: var(--text-micro);
+}
+
+@media (pointer: fine) {
+  #root .oc-sdk-search .oc-sdk-input {
+    font-size: calc(13rem / 14);
+  }
+}
+
+.kit {
+  display: inline-flex;
+}
+
+.kit-wide {
+  display: block;
+}
+
+.kit:empty {
+  display: none;
+}
+
+/* Icon buttons. These outrank the kit's button rules, which it injects after this file. */
+
+button.oc-sdk-btn.icon-button,
+#root :is(.header, .pane-tools) .oc-sdk-menu > .oc-sdk-btn {
+  position: relative;
+  width: calc(28rem / 14);
+  height: calc(28rem / 14);
+  flex: none;
+  padding: 0;
+}
+
+/* The menu's label is a dots character, drawn as large as the icons beside it. */
+#root :is(.header, .pane-tools) .oc-sdk-menu > .oc-sdk-btn {
+  font-size: calc(18rem / 14);
+}
+
+.icon-button svg {
+  width: calc(16rem / 14);
+  height: calc(16rem / 14);
+}
+
+button.oc-sdk-btn.icon-button[aria-pressed='true'] {
+  background: var(--oc-selection);
+  color: var(--oc-selection-fg);
+}
+
+/* The app's toolbar buttons are smaller and change only their colour. */
+.pane-tools button.oc-sdk-btn.icon-button,
+#root .pane-tools .oc-sdk-menu > .oc-sdk-btn {
+  width: calc(24rem / 14);
+  height: calc(24rem / 14);
+}
+
+.pane-tools .icon-button svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.pane-tools button.oc-sdk-btn.icon-button:not([aria-pressed='true']) {
+  background-color: transparent;
+  color: var(--oc-muted);
+}
+
+.pane-tools button.oc-sdk-btn.icon-button:not([aria-pressed='true']):hover {
+  color: var(--oc-fg);
+}
+
+/* Docked at the bottom the frame can be 160 px high. The menu scrolls there instead of running out of it. */
+#root .header .oc-sdk-popup {
+  max-height: calc(100vh - 3.25rem);
+}
+
+/* Tooltips read the button's own label. */
+.icon-button::after,
+:is(.header, .pane-tools) .oc-sdk-menu > .oc-sdk-btn[aria-expanded='false']::after,
+:is(.header, .pane-tools) .oc-sdk-menu > .oc-sdk-btn:not([aria-expanded])::after {
+  content: attr(aria-label);
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 10;
+  padding: calc(6rem / 14) calc(12rem / 14);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--oc-elevated);
+  box-shadow: var(--oc-sdk-float);
+  color: var(--oc-elevated-fg);
+  font-size: var(--text-meta);
+  font-weight: 400;
+  line-height: 1.45;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.icon-button:is(:hover, :focus-visible)::after,
+:is(.header, .pane-tools) .oc-sdk-menu > .oc-sdk-btn:is(:hover, :focus-visible)::after {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 150ms ease-out 300ms, visibility 0s 300ms;
+}
+
+.pane-header > .icon-button::after {
+  right: auto;
+  left: 0;
+}
+
+/* A finger leaves a button hovered after a tap. */
+@media (hover: none) {
+  .icon-button::after,
+  :is(.header, .pane-tools) .oc-sdk-menu > .oc-sdk-btn::after {
+    display: none;
+  }
+}
+
+/* Sidebar */
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+}
+
+.header {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: calc(4rem / 14);
+  min-height: calc(40rem / 14);
+  flex: none;
+  padding: calc(4rem / 14) calc(8rem / 14) calc(4rem / 14) calc(12rem / 14);
+}
+
+.header-title {
+  /* It takes what the header's buttons leave, so that Publish can drop its word in a narrow list. */
+  flex: 1;
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  gap: calc(6rem / 14);
+  min-width: 0;
+  margin-right: auto;
+  font-size: var(--text-label);
+  font-weight: 500;
+}
+
+.header-title svg {
+  width: calc(16rem / 14);
+  height: calc(16rem / 14);
+  color: var(--oc-muted);
+}
+
+.header-title .branch-icon {
+  color: var(--oc-primary);
+}
+
+.header-title .counts {
+  font-weight: 400;
+}
+
+.worktrees,
+.filter {
+  flex: none;
+  padding: 0 calc(12rem / 14) calc(8rem / 14);
+}
+
+.filter-note {
+  padding-top: calc(6rem / 14);
+  color: var(--oc-muted);
+  font-size: var(--text-micro);
+}
+
+.link-button {
+  color: var(--oc-primary-text);
+}
+
+.link-button:hover {
+  text-decoration: underline;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  height: calc(28rem / 14);
+  flex: none;
+  padding: 0 calc(12rem / 14);
+  border-top: 1px solid var(--edge-muted);
+  color: var(--oc-muted);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+}
+
+.footer span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.footer-warning {
+  color: var(--oc-warning-text);
+}
+
+/* A grab area over the sidebar's border that takes no room of its own. */
+.resizer {
+  position: relative;
+  z-index: 1;
+  width: 8px;
+  flex: none;
+  margin: 0 -4px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.resizer[data-axis='y'] {
+  width: auto;
+  height: 8px;
+  margin: -4px 0;
+  cursor: row-resize;
+}
+
+/* As OpenChamber's own panels draw it: a bar over the hairline and the two pixels before it. */
+.resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 1px;
+  width: 3px;
+}
+
+.resizer[data-axis='y']::after {
+  top: 4px;
+  right: 0;
+  bottom: auto;
+  left: 0;
+  width: auto;
+  height: 3px;
+}
+
+.resizer:hover::after {
+  background: color-mix(in srgb, var(--oc-border) 80%, transparent);
+}
+
+.resizer:active::after {
+  background: var(--oc-border);
+}
+
+.resizer:focus-visible {
+  outline: none;
+}
+
+.resizer:focus-visible::after {
+  background: var(--oc-focus);
+}
+
+/* A thin line under the header while a slow read runs. The lists stay as they are. */
+.progress {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  height: 2px;
+  margin-bottom: -2px;
+  overflow: hidden;
+}
+
+.progress::before {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 30%;
+  background: var(--oc-primary);
+  animation: slide 1.2s ease-in-out infinite;
+}
+
+@keyframes slide {
+  from {
+    translate: -100%;
+  }
+
+  to {
+    translate: 340%;
+  }
+}
+
+/* Change lists. Each is as tall as its rows. When both are long, each keeps half. */
+
+.list {
+  --pane: var(--oc-bg);
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.list-changes {
+  flex: 1 1 var(--rows);
+  min-height: min(50%, var(--rows));
+}
+
+.list-staged {
+  --pane: var(--raised);
+  flex: 0 1 var(--rows);
+  min-height: min(50%, var(--rows));
+  border-top: 1px solid var(--edge);
+  background: var(--pane);
+}
+
+/* Dragged to a size, which never leaves room for more than its rows. Changes keep a quarter, or all of a short list. */
+.list-staged[style*='--staged-height'] {
+  flex-basis: clamp(calc(64rem / 14), var(--staged-height), var(--rows));
+  min-height: min(calc(64rem / 14), var(--rows));
+}
+
+.list-changes:has(~ [style*='--staged-height']) {
+  flex-basis: 0;
+  min-height: min(25%, var(--rows));
+}
+
+/* Nothing is left to stage, so the staged files take the whole list. */
+.list-staged:first-child {
+  --pane: var(--oc-bg);
+  flex: 1;
+  border-top: 0;
+}
+
+.list-space,
+.code-space {
+  position: relative;
+  width: 100%;
+}
+
+.list-item {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  padding: 0 calc(4rem / 14);
+}
+
+.list-item:is(:hover, :focus-within) {
+  z-index: 1;
+}
+
+.list-item.list-item-stuck {
+  position: sticky;
+  z-index: 2;
+  background: var(--pane);
+}
+
+.list-item-end {
+  padding-bottom: calc(8rem / 14);
+}
+
+.group-row,
+.file-row,
+.tree-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding-inline: calc(8rem / 14);
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.group-row {
+  gap: calc(8rem / 14);
+  height: calc(34rem / 14);
+  padding-right: calc(4rem / 14);
+}
+
+.group-label {
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.group-count {
+  color: var(--oc-muted);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.group-row[data-group='staged'] .group-label {
+  color: var(--oc-success-text);
+}
+
+.group-row[data-group='conflicted'] .group-label {
+  color: var(--oc-error-text);
+}
+
+/* Inside a repository the heading is the repository's, and its groups stay small. */
+.group-row-nested {
+  height: calc(26rem / 14);
+  padding-left: calc(30rem / 14);
+}
+
+.group-row-nested :is(.group-label, .group-count) {
+  font-size: var(--text-micro);
+}
+
+.group-row-nested .group-label {
+  font-weight: 500;
+}
+
+.group-row-nested[data-group='unstaged'] .group-label {
+  color: var(--oc-muted);
+}
+
+.group-toggle > .chevron {
+  width: calc(12rem / 14);
+  height: calc(12rem / 14);
+}
+
+.group-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: calc(2rem / 14);
+}
+
+.group-move {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4rem / 14);
+  padding: calc(2rem / 14) calc(6rem / 14);
+  border-radius: 5px;
+  color: var(--oc-primary-text);
+  font-size: var(--text-micro);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.group-move > svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.group-move:not(:disabled):hover {
+  background: var(--oc-hover);
+}
+
+.group-move:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Plus and minus always show on a heading. Discard waits for the pointer. */
+@media (hover: hover) {
+  .group-row:not(:hover, :has(:focus-visible)) .group-actions > .icon-button:not(:last-child) {
+    opacity: 0;
+  }
+}
+
+/* The row's own button takes the room its action buttons leave. */
+.row-open {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+  border-radius: inherit;
+  white-space: nowrap;
+}
+
+.row-open:focus-visible {
+  background-image: none;
+}
+
+.row:has(> .row-open:focus-visible) {
+  background-image: var(--focus-fill);
+}
+
+/* The buttons stay in the tab order while unseen, and take the place of the counts. */
+.row-actions {
+  position: absolute;
+  right: calc(4rem / 14);
+  display: flex;
+  gap: calc(2rem / 14);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.row:is(:hover, :has(:focus-visible)) > .row-actions {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: hover) {
+  .row:has(> .row-actions):is(:hover, :has(:focus-visible)) .row-count {
+    display: none;
+  }
+}
+
+@media (hover: none) {
+  .row > .row-actions {
+    position: static;
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.row-open > .row-count {
+  margin-left: auto;
+}
+
+:is(.row-actions, .group-row) button.oc-sdk-btn.icon-button {
+  width: calc(24rem / 14);
+  height: calc(24rem / 14);
+}
+
+:is(.row-actions, .group-row) button.oc-sdk-btn.icon-button:not(:hover) {
+  background-color: transparent;
+  color: var(--oc-muted);
+}
+
+/* As dark as the text on the row being pointed at, where they are what the hand is after. */
+.row-actions button.oc-sdk-btn.icon-button:not(:hover) {
+  color: color-mix(in srgb, var(--oc-fg) 80%, transparent);
+}
+
+/* Beside the button, clear of the actions that open below it. */
+.branch-row .icon-button::after {
+  top: 0;
+  right: calc(100% + 4px);
+}
+
+/* Above a row's button, where a tooltip covers no other button and never grows the list's scroll area. */
+.row-actions .icon-button::after {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+/* Each row is a layer of its own, and the one with the tooltip goes on top. */
+:is(.list-item, .code-line):has(.icon-button:is(:hover, :focus-visible)) {
+  z-index: 2;
+}
+
+.file-row:hover {
+  background-color: color-mix(in srgb, var(--oc-hover) 60%, transparent);
+}
+
+.file-row[data-selected='true'] {
+  background-color: var(--oc-selection);
+}
+
+/* Several chosen files look alike, the open one among them. */
+.list[data-many='true'] .file-row[data-selected='true'] {
+  background-color: var(--oc-selection);
+}
+
+.chevron {
+  color: var(--oc-muted);
+  transition: transform 150ms;
+}
+
+.group-toggle[aria-expanded='false'] > .chevron {
+  transform: rotate(-90deg);
+}
+
+:is(.tree-row, .repo-toggle, .tree-row > .row-open)[aria-expanded='true'] > .chevron {
+  transform: rotate(90deg);
+}
+
+/* Outside a tree, the only level is the repository, and its files start below its name. */
+.file-row {
+  --indent: calc(var(--depth) * 22rem / 14);
+  gap: calc(8rem / 14);
+  height: calc(30rem / 14);
+  padding-left: calc(8rem / 14 + var(--indent));
+  font-size: var(--text-label);
+}
+
+.tree-row,
+.list-tree .file-row {
+  --indent: calc(var(--depth, 0) * 12rem / 14);
+  gap: calc(6rem / 14);
+  height: calc(max(1lh, 1rem) + 8rem / 14);
+  font-size: var(--text-meta);
+}
+
+.tree-row {
+  padding-left: calc(8rem / 14 + var(--indent));
+}
+
+/* A line below each open folder's chevron, one for every level above the row. */
+.list-tree :is(.file-row, .tree-row)::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 1rem;
+  width: var(--indent);
+  background: repeating-linear-gradient(to right, var(--edge) 0 1px, transparent 1px calc(12rem / 14));
+  pointer-events: none;
+}
+
+.tree-row.muted:hover {
+  color: var(--oc-fg);
+}
+
+.file-row > .row-open,
+.tree-row,
+.tree-row > .row-open,
+.commit-row {
+  cursor: default;
+}
+
+.file-row:has([aria-current='true']) {
+  background-color: color-mix(in srgb, var(--oc-selection) 45%, transparent);
+}
+
+.list-tree .file-row:has([aria-current='true']) {
+  background-color: var(--oc-selection);
+}
+
+.file-row > .row-open > svg:not(.file-icon),
+.tree-row > svg,
+.tree-row > .row-open > svg {
+  color: var(--oc-muted);
+}
+
+.row-end {
+  margin-left: auto;
+}
+
+/* A repository inside a list: its name, its branch, and at the end what is left to sync. */
+.repo-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(8rem / 14);
+  height: calc(30rem / 14);
+  padding-inline: calc(8rem / 14) calc(4rem / 14);
+  border-radius: 6px;
+  white-space: nowrap;
+}
+
+.list-item:not([data-index='0'], [data-index='1'], .list-item-stuck) > .repo-row:not(.repo-clean) {
+  margin-top: calc(6rem / 14);
+}
+
+/* Grouped by repository, a line sets each one apart. */
+.list-item-divided:not(.list-item-stuck)::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  border-top: 1px solid var(--edge);
+}
+
+.repo-toggle {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  align-self: stretch;
+  gap: calc(6rem / 14);
+  min-width: 0;
+}
+
+.repo-row .chevron {
+  width: 1rem;
+  height: 1rem;
+}
+
+.repo-clean {
+  height: calc(28rem / 14);
+  padding-left: calc(28rem / 14);
+}
+
+.repo-clean .repo-toggle > svg {
+  color: var(--oc-muted);
+}
+
+.repo-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-label);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.repo-clean .repo-name {
+  font-weight: 400;
+}
+
+.repo-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: calc(8rem / 14);
+  margin-left: auto;
+}
+
+.repo-end > .row-count {
+  padding-right: calc(4rem / 14);
+}
+
+.staged-count {
+  color: var(--oc-success-text);
+}
+
+.conflicted-count {
+  color: var(--oc-error-text);
+}
+
+/* Every repository row keeps its branch picker visible. A long branch shortens before the repository name does:
+   a name that lacks one pixel already loses three letters. */
+.repo-branch-button {
+  display: inline-flex;
+  flex: 0 1000000 auto;
+  align-items: center;
+  gap: calc(2rem / 14);
+  min-width: 0;
+  max-width: 100%;
+  padding: calc(1rem / 14) calc(4rem / 14);
+  margin-inline: calc(-4rem / 14);
+  border-radius: 5px;
+  color: var(--oc-muted);
+  font-size: var(--text-meta);
+  cursor: pointer;
+}
+
+.repo-branch-button:hover {
+  background: var(--oc-hover);
+  color: var(--oc-fg);
+}
+
+.repo-branch-button > svg {
+  width: calc(12rem / 14);
+  height: calc(12rem / 14);
+  color: inherit;
+  opacity: 0.8;
+}
+
+.repo-branch {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.repo-publish {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: calc(24rem / 14);
+  height: calc(24rem / 14);
+  border-radius: 5px;
+  color: var(--oc-primary-text);
+}
+
+.repo-publish > svg {
+  width: calc(15rem / 14);
+  height: calc(15rem / 14);
+}
+
+.repo-publish:not(:disabled):hover {
+  background: var(--oc-hover);
+}
+
+.repo-publish:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Labels the list and the diff header share */
+
+.file-icon {
+  flex: none;
+}
+
+.icon-sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.status {
+  flex: none;
+  width: calc(16rem / 14);
+  color: var(--status);
+  font-size: var(--text-micro);
+  font-weight: 600;
+  text-align: center;
+}
+
+.list-tree .status {
+  width: calc(12rem / 14);
+}
+
+/* A status has one colour, on its letter and on the name. */
+:is([data-status='M'], [data-status='T'], [data-status='R']) {
+  --status: var(--file-changed);
+}
+
+[data-status='A'] {
+  --status: var(--file-added);
+}
+
+:is([data-status='?'], [data-status='U']) {
+  --status: var(--file-new);
+}
+
+[data-status='D'] {
+  --status: var(--oc-muted);
+}
+
+.path {
+  display: flex;
+  align-items: baseline;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* The name comes first and stays whole. The folder after it is quieter, and gives way. */
+.path-folder {
+  display: flex;
+  flex: 0 1000 auto;
+  min-width: 0;
+  color: var(--oc-muted);
+  font-size: 0.92em;
+}
+
+.path-start,
+.path-end {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.path-start {
+  flex: 0 1000 auto;
+  min-width: 0.9em;
+}
+
+/* The browser never cuts the first character, so that one takes no room and the dots stand alone. */
+.path-start::before {
+  content: '\200b';
+}
+
+.path-end {
+  min-width: 0;
+}
+
+.path-name + .path-folder {
+  margin-left: calc(6rem / 14);
+}
+
+.path-arrow {
+  flex: none;
+  color: var(--oc-muted);
+  white-space: pre;
+}
+
+.path-name {
+  flex: none;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.header-title .path-name,
+.tree-row .path-name {
+  flex: 0 1 auto;
+}
+
+.path[data-status] .path-name {
+  color: var(--status);
+}
+
+.path[data-status='D'] .path-name {
+  text-decoration: line-through;
+}
+
+.counts {
+  display: inline-flex;
+  flex: none;
+  gap: calc(4rem / 14);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+}
+
+.list-note {
+  padding: calc(6rem / 14) calc(8rem / 14);
+  color: var(--oc-muted);
+  font-size: var(--text-meta);
+}
+
+.list-note-error {
+  overflow-wrap: anywhere;
+  color: var(--oc-error-text);
+}
+
+/* Empty and loading states */
+
+.empty,
+.loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* A low frame scrolls from the icon down instead of cutting it off. */
+  justify-content: safe center;
+  flex: 1;
+  min-height: 0;
+  padding: calc(40rem / 14) calc(16rem / 14);
+  overflow: auto;
+  text-align: center;
+}
+
+.empty > svg {
+  width: calc(20rem / 14);
+  height: calc(20rem / 14);
+  margin-bottom: calc(12rem / 14);
+  color: color-mix(in srgb, var(--oc-muted) 70%, transparent);
+}
+
+.empty > .empty-icon-large {
+  width: calc(40rem / 14);
+  height: calc(40rem / 14);
+  margin-bottom: calc(16rem / 14);
+}
+
+.empty-title {
+  font-size: var(--text-label);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.empty-body {
+  max-width: min(calc(448rem / 14), 100%);
+  margin-top: calc(4rem / 14);
+  color: var(--oc-muted);
+  font-size: var(--text-meta);
+  overflow-wrap: anywhere;
+}
+
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: calc(8rem / 14);
+  margin-top: calc(16rem / 14);
+}
+
+.images {
+  display: flex;
+  flex-wrap: wrap;
+  flex: 1;
+  gap: calc(16rem / 14);
+  min-height: 0;
+  padding: calc(16rem / 14);
+  overflow: auto;
+}
+
+/* Two sides stand beside each other from about 500 px, and under each other below that. */
+.image-side {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 calc(224rem / 14);
+  align-items: center;
+  gap: calc(8rem / 14);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-meta);
+}
+
+.image-side > figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 calc(8rem / 14);
+}
+
+/* The squares show where a picture is see-through, in both themes. */
+.image-side > img {
+  width: calc(100% * var(--share, 1));
+  max-width: 100%;
+  background: repeating-conic-gradient(#8883 0 25%, transparent 0 50%) 0 0 / calc(16rem / 14) calc(16rem / 14);
+}
+
+.detail {
+  margin: calc(12rem / 14) 0 0;
+  padding: calc(8rem / 14) calc(10rem / 14);
+  border-radius: 6px;
+  background: var(--oc-muted-surface);
+  font-family: var(--oc-mono);
+  font-size: var(--text-micro);
+  text-align: left;
+  white-space: pre-wrap;
+}
+
+/* A quick answer shows no spinner. */
+.loading {
+  animation: appear 0s 200ms backwards;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+}
+
+/* Diff pane */
+
+.main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  background: var(--oc-bg);
+}
+
+.pane {
+  /* Its layers stay below the menus of what is around it. */
+  isolation: isolate;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pane-header {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: calc(8rem / 14);
+  min-height: calc(40rem / 14);
+  flex: none;
+  flex-wrap: wrap;
+  padding: calc(4rem / 14) calc(12rem / 14);
+  background: color-mix(in srgb, var(--oc-elevated) 80%, transparent);
+  font-size: var(--text-label);
+  white-space: nowrap;
+}
+
+.pane-header > .icon-button {
+  margin-left: calc(-6rem / 14);
+}
+
+/* On a narrow diff the buttons wrap below the name. */
+.pane-title {
+  display: flex;
+  flex: 1 1 9rem;
+  min-width: 0;
+}
+
+/* Beside a chat the diff can be 320 px wide. The tools take a row of their own, with the counts at its start. */
+@container (max-width: 480px) {
+  .pane-header > .refs {
+    display: none;
+  }
+
+  .pane-tools.diff-tools {
+    flex: 1 1 100%;
+    justify-content: flex-end;
+  }
+
+  .diff-tools > .counts {
+    margin-right: auto;
+  }
+}
+
+@container (max-width: 380px) {
+  .diff-tools > .counts {
+    display: none;
+  }
+}
+
+@media (max-height: 300px) {
+  .pane-tools.diff-tools {
+    flex: none;
+  }
+
+  .diff-tools > .counts,
+  .stage-word,
+  .pane-title .path-folder {
+    display: none;
+  }
+
+  .pane-title {
+    flex-basis: 5rem;
+  }
+}
+
+.pane-repo {
+  flex: 0 100 auto;
+  min-width: 3ch;
+  overflow: hidden;
+  color: var(--oc-muted);
+  text-overflow: ellipsis;
+}
+
+.pane-tools,
+.change-nav {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+
+.pane-tools {
+  gap: calc(8rem / 14);
+  margin-left: auto;
+}
+
+.change-nav:empty {
+  display: none;
+}
+
+.pane-views,
+.pane-stage {
+  display: flex;
+  align-items: center;
+  gap: calc(2rem / 14);
+}
+
+/* A line sets the three groups apart: where, how, and what to do with it. */
+.pane-views:not(:empty),
+.pane-tools > .pane-stage {
+  padding-left: calc(8rem / 14);
+  border-left: 1px solid var(--edge);
+}
+
+.stage-button {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4rem / 14);
+  height: calc(24rem / 14);
+  padding-inline: calc(7rem / 14) calc(9rem / 14);
+  border: 1px solid color-mix(in srgb, var(--oc-fg) 14%, transparent);
+  border-radius: 6px;
+  background: var(--oc-elevated);
+  font-size: calc(13rem / 14);
+  font-weight: 500;
+}
+
+.stage-button:not(:disabled):hover {
+  background: color-mix(in srgb, var(--oc-hover), var(--oc-elevated));
+}
+
+.stage-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.change-count {
+  min-width: calc(30rem / 14);
+  color: var(--oc-muted);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.pane-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.code {
+  container-type: inline-size;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-family: var(--oc-mono);
+  font-size: var(--text-micro);
+  /* A diff shows the characters that are there, not a joined sign for two of them. */
+  font-variant-ligatures: none;
+  line-height: 2;
+  tab-size: 2;
+}
+
+.code-line {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+.hidden-lines {
+  /* Starts where the code does, 7 characters in. A monospace character is 0.6 of its size. */
+  padding-left: calc(7 * 0.6 * var(--text-micro));
+  color: color-mix(in srgb, var(--oc-fg) 65%, var(--oc-bg));
+  font-family: var(--oc-font);
+}
+
+.unified-row {
+  display: flex;
+  white-space: pre;
+}
+
+.line-no {
+  flex: none;
+  min-width: 6ch;
+  padding: 0 1ch;
+  color: color-mix(in srgb, var(--oc-fg) 65%, var(--oc-bg));
+  text-align: right;
+  user-select: none;
+}
+
+/* The numbers stay while long lines scroll under them. */
+.unified-row .line-no {
+  position: sticky;
+  left: 0;
+}
+
+.unified-row .line-no[data-type='same'] {
+  background: var(--oc-bg);
+}
+
+.unified-row .text {
+  flex: 1;
+  min-width: 0;
+  padding: 0 1ch;
+}
+
+:is(.text, .side)[data-type='new'] {
+  background: var(--added-row);
+}
+
+:is(.text, .side)[data-type='old'] {
+  background: var(--deleted-row);
+}
+
+.side[data-type='changed'] {
+  background: var(--changed-row);
+}
+
+:is(.line-no, .split-action)[data-type='changed'] {
+  background: var(--changed-number);
+}
+
+:is(.line-no, .split-action)[data-type='new'] {
+  background: var(--added-number);
+}
+
+:is(.line-no, .split-action)[data-type='old'] {
+  background: var(--deleted-number);
+}
+
+mark {
+  border-radius: 3px;
+  background: var(--added-word);
+  color: inherit;
+}
+
+[data-type='old'] mark {
+  background: var(--deleted-word);
+}
+
+[data-type='changed'] mark {
+  background: var(--changed-word);
+}
+
+/* Code colours, given out as OpenChamber's own diff does. A theme may leave some of them out. */
+.hljs-comment,
+.hljs-quote,
+.hljs-meta {
+  color: var(--oc-syntax-comment, inherit);
+}
+
+.hljs-keyword,
+.hljs-literal,
+.hljs-name,
+.hljs-selector-tag {
+  color: var(--oc-syntax-keyword, inherit);
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-link,
+.hljs-code,
+.hljs-addition {
+  color: var(--oc-syntax-string, inherit);
+}
+
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.constant_ {
+  color: var(--oc-syntax-number, inherit);
+}
+
+.hljs-title,
+.hljs-section,
+.hljs-selector-id,
+.hljs-selector-class {
+  color: var(--oc-syntax-function, inherit);
+}
+
+.hljs-type,
+.hljs-built_in,
+.hljs-title.class_ {
+  color: var(--oc-syntax-type, inherit);
+}
+
+.hljs-attr,
+.hljs-attribute,
+.hljs-property,
+.hljs-variable:not(.constant_),
+.hljs-template-variable {
+  color: var(--oc-syntax-variable, inherit);
+}
+
+.hljs-operator,
+.hljs-deletion {
+  color: var(--oc-syntax-operator, inherit);
+}
+
+.diff-note {
+  padding: calc(8rem / 14) calc(12rem / 14);
+}
+
+.no-newline {
+  color: var(--oc-muted);
+  font-family: var(--oc-font);
+  user-select: none;
+}
+
+.split {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Old side, its arrow and line number, the bands, the new line number and arrow, new side. */
+/* `--strip` is the room of the scrollbar. */
+.split {
+  --strip: 14px;
+  --arrow: 0px;
+  --gap: 0px;
+}
+
+.connected {
+  --gap: 28px;
+}
+
+.split-with-actions {
+  --arrow: calc(22rem / 14);
+}
+
+.split-row,
+.stage {
+  display: grid;
+  grid-template-columns: minmax(0, var(--old)) var(--arrow) 5.5ch var(--gap) 5.5ch var(--arrow) minmax(0, var(--new));
+}
+
+.split-middle {
+  grid-column: 2 / -2;
+}
+
+.split .line-no {
+  min-width: 0;
+}
+
+.split-action {
+  display: flex;
+  justify-content: center;
+  /* The arrow is no taller than a line of code. */
+  line-height: 0;
+}
+
+.split-action button.oc-sdk-btn.icon-button {
+  width: calc(20rem / 14);
+  height: calc(20rem / 14);
+  margin-top: calc(2rem / 14);
+  border-radius: 4px;
+  background: transparent;
+}
+
+.split-action button.oc-sdk-btn.icon-button:not(:disabled):is(:hover, :focus-visible) {
+  background: color-mix(in srgb, currentcolor 18%, transparent);
+}
+
+/* The lines are drawn on a stage that stays in view while the scroller moves behind it. */
+.stage {
+  position: sticky;
+  top: 0;
+  /* Not `hidden`, which the browser still scrolls to show a focused arrow. */
+  overflow: clip;
+}
+
+.stage-side {
+  position: relative;
+  grid-row: 1;
+  grid-column: 1 / 4;
+  min-width: 0;
+}
+
+.stage-side[data-side='right'] {
+  grid-column: 5 / -1;
+}
+
+.stage-line {
+  display: grid;
+  height: 1lh;
+}
+
+/* The number's cell also holds the arrow's place, on the side of the text. */
+[data-side='left'] .stage-line {
+  grid-template-columns: minmax(0, 1fr) calc(var(--arrow) + 5.5ch);
+}
+
+[data-side='right'] .stage-line {
+  grid-template-columns: calc(var(--arrow) + 5.5ch) minmax(0, 1fr);
+}
+
+[data-side='right'] .stage-line > .line-no {
+  padding-right: calc(var(--arrow) + 1ch);
+}
+
+.stage .split-action {
+  position: absolute;
+  z-index: 1;
+  width: var(--arrow);
+}
+
+[data-side='left'] > .split-action {
+  right: 5.5ch;
+}
+
+[data-side='right'] > .split-action {
+  left: 5.5ch;
+}
+
+.bands {
+  grid-row: 1;
+  grid-column: 4;
+  width: var(--gap);
+  height: 100%;
+}
+
+.bands > [data-type='changed'] {
+  fill: var(--changed-number);
+}
+
+.bands > [data-type='new'] {
+  fill: var(--added-number);
+}
+
+.bands > [data-type='old'] {
+  fill: var(--deleted-number);
+}
+
+/* Where the other side has lines and this one has none. */
+.nothing-here {
+  position: absolute;
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: var(--added-number);
+}
+
+.nothing-here[data-type='old'] {
+  background: var(--deleted-number);
+}
+
+.split-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Over the lines and beside the marks. Only the edge itself takes the pointer. */
+.split-divider {
+  position: absolute;
+  inset: 0 var(--strip) 0 0;
+  font-family: var(--oc-mono);
+  font-size: var(--text-micro);
+  pointer-events: none;
+}
+
+.split-divider > .resizer {
+  grid-column: 4;
+  width: 8px;
+  margin: 0 -4px;
+  justify-self: center;
+  pointer-events: auto;
+}
+
+.connected .split-divider > .resizer {
+  width: 100%;
+  margin: 0;
+}
+
+.split-divider > .resizer::after {
+  left: calc(50% - 1.5px);
+}
+
+.split-divider > :last-child {
+  grid-column: -2;
+}
+
+.split-body > .code {
+  min-width: 0;
+  /* A short file keeps the room too, or its columns would not stand under their titles. */
+  scrollbar-gutter: stable;
+}
+
+.split-body > .code::-webkit-scrollbar {
+  width: var(--strip);
+}
+
+/* Between the marks the kit's own colour would be lost. */
+.split-body > .code::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--oc-muted) 45%, transparent);
+  border-radius: 4px;
+}
+
+.split-body > .code::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--oc-muted) 65%, transparent);
+}
+
+/* The marks lie on the scrollbar, whose handle is a little wider and shows on both sides of them. */
+.overview {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: var(--strip);
+  pointer-events: none;
+  /* Its height is given in lines of code. */
+  font-size: var(--text-micro);
+  line-height: 2;
+}
+
+.overview > span {
+  position: absolute;
+  right: 3px;
+  left: 3px;
+  border-radius: 2px;
+  background: var(--oc-info);
+}
+
+.overview > [data-type='new'] {
+  background: var(--oc-success);
+}
+
+.overview > [data-type='old'] {
+  background: var(--oc-error);
+}
+
+.split-header {
+  /* The columns count characters, so they need the code's font. The scrollbar and its marks have the edge. */
+  padding-right: var(--strip);
+  font-family: var(--oc-mono);
+  align-items: center;
+  height: calc(28rem / 14);
+  flex: none;
+  border-bottom: 1px solid var(--edge-muted);
+  font-size: var(--text-micro);
+}
+
+.split-title {
+  font-family: var(--oc-font);
+  display: flex;
+  gap: calc(6rem / 14);
+  padding: 0 1ch;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.split-title strong {
+  font-weight: 500;
+}
+
+.side {
+  min-width: 0;
+  padding: 0 1ch;
+  overflow: clip;
+  white-space: pre;
+}
+
+.side-text {
+  display: inline-block;
+  min-width: 100%;
+  transform: translateX(var(--scroll, 0));
+}
+
+.wrapped :is(.side, .unified-row) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wrapped .side-text {
+  display: inline;
+  transform: none;
+}
+
+/* Under the code, in its columns, so each side has its own bar. */
+.split-scroll {
+  flex: none;
+  padding-right: var(--strip);
+  font-family: var(--oc-mono);
+  font-size: var(--text-micro);
+}
+
+.side-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.side-scroll > div {
+  height: 1px;
+}
+
+.side-empty {
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent 0 4.25px,
+    color-mix(in srgb, var(--oc-fg) 8%, transparent) 4.25px 5.65px
+  );
+}
+
+/* The number of a changed line chooses it. It lines up with the plain numbers, also beside a wrapped line. */
+button.line-pick {
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+}
+
+button.line-pick[aria-pressed='true'] {
+  background-image: linear-gradient(var(--oc-primary), var(--oc-primary));
+  color: var(--oc-primary-fg);
+}
+
+/* Side by side the number's cell also holds the arrow's place, which keeps its own colour so the arrow reads. */
+.connected [data-side='left'] button.line-pick[aria-pressed='true'] {
+  background-image: linear-gradient(to right, transparent var(--arrow), var(--oc-primary) var(--arrow));
+}
+
+.connected [data-side='right'] button.line-pick[aria-pressed='true'] {
+  background-image: linear-gradient(to left, transparent var(--arrow), var(--oc-primary) var(--arrow));
+}
+
+/* The hover fill that shows focus elsewhere is lost on a chosen number. */
+button.line-pick:focus-visible {
+  box-shadow: inset 0 0 0 1px currentcolor;
+}
+
+:is(.text, .side)[data-picked] {
+  box-shadow: inset 0 0 0 100vmax color-mix(in srgb, var(--oc-primary) 14%, transparent);
+}
+
+/* The tools keep their room, so that the header has one height with and without chosen lines. */
+.pane-header:has(> .line-bar) > .pane-tools {
+  visibility: hidden;
+}
+
+.line-bar {
+  position: absolute;
+  right: calc(12rem / 14);
+  bottom: calc(4rem / 14);
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  height: calc(32rem / 14);
+  gap: calc(8rem / 14);
+  max-width: calc(100% - 24rem / 14);
+  padding-left: calc(8rem / 14);
+  background: color-mix(in srgb, var(--oc-elevated) 80%, var(--oc-bg));
+}
+
+#root .line-bar button.oc-sdk-btn.text-button {
+  height: calc(24rem / 14);
+}
+
+.pane-body:focus-visible {
+  outline: 1px solid var(--oc-focus);
+  outline-offset: -1px;
+}
+
+/* No room for the word: a very narrow header, or one row that is shared with the file name. */
+@container (max-width: 340px) or ((min-width: 420px) and (max-width: 640px)) {
+  .line-word {
+    display: none;
+  }
+}
+
+/* Block buttons. The anchor stays at the left of the view however far the code is scrolled. */
+
+.code-line-block {
+  z-index: 1;
+}
+
+.block-anchor {
+  position: sticky;
+  left: 0;
+  width: 100cqw;
+  height: 0;
+}
+
+.block-actions {
+  position: absolute;
+  top: 0;
+  right: calc(12rem / 14);
+  display: flex;
+  padding: 0 calc(4rem / 14);
+  border: 1px solid color-mix(in srgb, var(--oc-border) 45%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--oc-bg) 95%, transparent);
+  font-family: var(--oc-font);
+  line-height: 1.45;
+  opacity: 0;
+}
+
+.block-actions[data-shown='true'],
+.block-actions:is(:hover, :focus-within) {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .block-actions {
+    opacity: 1;
+  }
+}
+
+.block-actions button.oc-sdk-btn.icon-button {
+  width: calc(22rem / 14);
+  height: calc(22rem / 14);
+  background: transparent;
+  color: var(--oc-muted);
+}
+
+:is(.block-actions, .split-action) [data-tone='stage'] > button.oc-sdk-btn.icon-button {
+  color: var(--oc-success);
+}
+
+:is(.block-actions, .split-action) [data-tone='discard'] > button.oc-sdk-btn.icon-button {
+  color: var(--oc-error);
+}
+
+.diff-refused {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(8rem / 14);
+  color: var(--oc-warning-text);
+  font-size: var(--text-meta);
+}
+
+/* It shows for as long as an agent works, so it is a note and not a warning. */
+.agent-note {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: calc(6rem / 14);
+  padding: 0 calc(12rem / 14) calc(6rem / 14);
+  color: var(--oc-muted);
+  font-size: var(--text-micro);
+}
+
+.agent-dot {
+  flex: none;
+  width: calc(6rem / 14);
+  height: calc(6rem / 14);
+  border-radius: 50%;
+  background: var(--oc-warning);
+}
+
+/* Commit box, as the app's commit section. */
+
+.commit-area:not([hidden]) {
+  display: contents;
+}
+
+.commit-collapsed {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: calc(8rem / 14);
+  width: 100%;
+  padding: calc(10rem / 14) calc(12rem / 14);
+  border-top: 1px solid var(--edge);
+  background: var(--raised);
+  color: var(--oc-muted);
+  text-align: left;
+}
+
+.commit-collapsed:hover {
+  color: var(--oc-fg);
+}
+
+.commit-collapsed-title {
+  flex: none;
+  color: var(--oc-fg);
+  font-size: var(--text-label);
+  font-weight: 600;
+}
+
+.commit-collapsed-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commit-collapsed-icon {
+  width: calc(16rem / 14);
+  height: calc(16rem / 14);
+  opacity: 0.7;
+}
+
+.commit {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: calc(8rem / 14);
+  max-height: 60%;
+  padding: calc(8rem / 14) calc(12rem / 14) calc(12rem / 14);
+  overflow-y: auto;
+  border-top: 1px solid var(--edge);
+  background: var(--raised);
+}
+
+/* Under the staged files it is one surface with them. */
+.sidebar:has(.list-changes ~ .list-staged) .commit {
+  border-top-color: transparent;
+}
+
+.commit-head {
+  display: flex;
+  align-items: center;
+  gap: calc(8rem / 14);
+  white-space: nowrap;
+}
+
+.commit-head h3 {
+  margin: 0;
+  font-size: var(--text-label);
+  font-weight: 600;
+}
+
+.commit-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-meta);
+  text-overflow: ellipsis;
+}
+
+.commit-collapse-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: calc(22rem / 14);
+  height: calc(22rem / 14);
+  border-radius: 5px;
+  color: var(--oc-muted);
+}
+
+.commit-collapse-button:hover {
+  background: var(--oc-hover);
+  color: var(--oc-fg);
+}
+
+.commit-collapse-button > svg {
+  width: calc(16rem / 14);
+  height: calc(16rem / 14);
+}
+
+.commit-form {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: calc(8rem / 14);
+}
+
+/* What is different about this commit. Each goes with a click. */
+.commit-options {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(2rem / 14) calc(12rem / 14);
+}
+
+.commit-options:empty {
+  display: none;
+}
+
+#root .commit-options .oc-sdk-check-label {
+  font-size: var(--text-meta);
+}
+
+.commit-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4rem / 14);
+  padding: calc(1rem / 14) calc(4rem / 14) calc(1rem / 14) calc(8rem / 14);
+  border: 1px solid color-mix(in srgb, var(--oc-primary) 40%, transparent);
+  border-radius: 5px;
+  color: var(--oc-primary-text);
+  font-size: var(--text-micro);
+}
+
+.commit-mode:not(:disabled):hover {
+  background: color-mix(in srgb, var(--oc-primary) 12%, transparent);
+}
+
+.commit-mode > svg {
+  width: calc(12rem / 14);
+  height: calc(12rem / 14);
+}
+
+/* The kit's outline is too faint to find while the box is empty. */
+#root :is(.commit-options, .dialog-toggle) .oc-sdk-check-box {
+  border-color: var(--oc-muted);
+}
+
+#root textarea.commit-message {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-height: calc(38rem / 14);
+  max-height: min(calc(200rem / 14), 25vh);
+  padding: calc(8rem / 14) calc(12rem / 14);
+  resize: none;
+  font-size: var(--text-label);
+  line-height: 1.45;
+}
+
+/* Dragged to a size: the message takes the room, and the list above keeps at least 40%. A low dock has no room to share. */
+@media (min-height: 301px) {
+  .commit-sized {
+    height: clamp(calc(164rem / 14), var(--commit-height), 60%);
+  }
+
+  .commit-sized .commit-form {
+    flex: 1 0 auto;
+  }
+
+  #root .commit-sized textarea.commit-message {
+    flex: 1;
+    max-height: none;
+  }
+}
+
+.commit-actions {
+  display: flex;
+  align-items: center;
+  gap: calc(8rem / 14);
+}
+
+.commit-space {
+  flex: 1;
+}
+
+#root button.oc-sdk-btn.text-button {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: calc(6rem / 14);
+}
+
+.commit-split {
+  display: inline-flex;
+  flex: none;
+}
+
+#root .commit-split > .text-button:not(:last-child) {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+#root .commit-split > .commit-more {
+  width: calc(26rem / 14);
+  margin-left: -1px;
+  padding: 0;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+
+.generate-icon {
+  color: var(--oc-primary);
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+.commit-failure {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: calc(8rem / 14);
+  color: var(--oc-error-text);
+  font-size: var(--text-meta);
+  overflow-wrap: anywhere;
+}
+
+.commit-failure .detail {
+  max-height: min(8rem, 25vh);
+  margin-top: calc(4rem / 14);
+  overflow: auto;
+  color: var(--oc-fg);
+}
+
+.commit-failure > button.oc-sdk-btn.icon-button {
+  position: absolute;
+  top: calc(-4rem / 14);
+  right: calc(-6rem / 14);
+}
+
+.commit-failure p {
+  padding-right: calc(24rem / 14);
+}
+
+.commit-failure-actions {
+  display: flex;
+  gap: calc(8rem / 14);
+}
+
+/* A low dock keeps the list: the box becomes one row and the totals go. */
+@media (max-height: 300px) {
+  .commit-collapsed {
+    padding-block: calc(4rem / 14);
+  }
+
+  .commit {
+    padding-block: calc(4rem / 14);
+  }
+
+  .commit-head,
+  .commit-label,
+  .resizer[data-axis='y'],
+  .sidebar > .footer {
+    display: none;
+  }
+
+  .commit-options {
+    flex-wrap: nowrap;
+  }
+
+  #root .commit-options .oc-sdk-check-label {
+    font-size: 0;
+  }
+
+  #root .commit-options .oc-sdk-check {
+    gap: 0;
+    min-height: 0;
+    padding: 0;
+    line-height: 1;
+  }
+
+  #root .commit-options .oc-sdk-check-box {
+    margin-top: 0;
+  }
+
+  .commit-form {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .agent-note {
+    padding-bottom: 0;
+  }
+
+  #root textarea.commit-message {
+    flex: 1;
+    min-width: 0;
+    min-height: calc(30rem / 14);
+    max-height: calc(30rem / 14);
+    padding-block: calc(4rem / 14);
+  }
+
+  .commit-space {
+    display: none;
+  }
+}
+
+/* Toasts, menus */
+
+.toasts {
+  position: fixed;
+  right: calc(8rem / 14);
+  bottom: calc(36rem / 14);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: calc(8rem / 14);
+  max-width: calc(100% - 1rem);
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: calc(8rem / 14);
+  max-width: calc(448rem / 14);
+  padding: calc(8rem / 14) calc(8rem / 14) calc(8rem / 14) calc(12rem / 14);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--oc-elevated);
+  box-shadow: var(--oc-sdk-float);
+  color: var(--oc-elevated-fg);
+  font-size: var(--text-meta);
+}
+
+.toast-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#root .context-menu {
+  z-index: 50;
+  /* A low dock is not as tall as the longest menu. */
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
+}
+
+#root .context-menu .oc-sdk-option[data-destructive='true'] {
+  color: var(--oc-error-text);
+}
+
+#root .context-menu .oc-sdk-option:is(:hover, :focus-visible):not(:disabled) {
+  background-color: var(--oc-hover);
+}
+
+#root .context-menu .oc-sdk-option[data-destructive='true']:is(:hover, :focus-visible):not(:disabled) {
+  background-color: color-mix(in srgb, var(--oc-error) 12%, transparent);
+}
+
+/* Branch row and sync */
+
+#root .branch-button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: calc(6rem / 14);
+  flex: 0 1 auto;
+  max-width: max-content;
+  min-width: 0;
+  padding-inline: calc(8rem / 14);
+  font-weight: 500;
+}
+
+#root .branch-button > svg:last-child {
+  color: inherit;
+  opacity: 0.6;
+}
+
+/* What is left to pull and push, as small as a count. */
+.sync {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  margin-left: auto;
+}
+
+.sync-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: calc(3rem / 14);
+  height: calc(24rem / 14);
+  padding-inline: calc(5rem / 14);
+  border-radius: 6px;
+  color: var(--oc-fg);
+  font-size: var(--text-meta);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.header-title > .sync-button,
+.header-title > .icon-button {
+  margin-left: auto;
+}
+
+.sync-button:not(:disabled):hover {
+  background: var(--oc-hover);
+}
+
+.header .sync-button > svg,
+.header-title .sync-button > svg {
+  width: 1rem;
+  height: 1rem;
+  color: var(--oc-muted);
+}
+
+.sync-button > :not(svg:first-child) + svg {
+  margin-left: calc(4rem / 14);
+}
+
+.sync-button[data-testid='sync-publish-button'],
+.header-title .sync-button[data-testid='sync-publish-button'] > svg {
+  color: var(--oc-primary-text);
+}
+
+.sync-button:disabled,
+.branch-pick:disabled,
+.branch-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+@container (max-width: calc(160rem / 14)) {
+  .sync-label {
+    display: none;
+  }
+}
+
+#root .branch-menu {
+  width: min(calc(320rem / 14), calc(100vw - 8px));
+  min-height: 0;
+  overflow: hidden;
+}
+
+.branch-menu > :not(.branch-list) {
+  flex: none;
+}
+
+.branch-list {
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Every line of the menu starts where the branch names do, after the tick. */
+#root .branch-menu > .oc-sdk-option {
+  gap: calc(6rem / 14);
+  padding-left: calc(4rem / 14);
+}
+
+.branch-list h4 {
+  margin: 0;
+  padding: calc(6rem / 14) calc(8rem / 14) calc(2rem / 14) calc(24rem / 14);
+  color: var(--oc-muted);
+  font-size: var(--text-micro);
+  font-weight: 500;
+}
+
+.branch-list ul,
+.stashes ul,
+.commit-files,
+.dialog-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.branch-row {
+  display: flex;
+  align-items: center;
+}
+
+.branch-pick {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: calc(6rem / 14);
+  min-width: 0;
+  padding: calc(4rem / 14) calc(8rem / 14) calc(4rem / 14) calc(4rem / 14);
+  border-radius: 6px;
+  font-size: var(--text-label);
+}
+
+.branch-pick[aria-current='true']:disabled {
+  opacity: 1;
+  font-weight: 500;
+}
+
+.branch-pick:not(:disabled):hover {
+  background: var(--oc-hover);
+}
+
+@media (hover: hover) {
+  .branch-row:not(:hover, :focus-within) > .icon-button:not([aria-pressed='true']) {
+    opacity: 0;
+  }
+}
+
+.branch-check {
+  display: inline-flex;
+  flex: none;
+  width: 1rem;
+  color: var(--oc-primary);
+}
+
+.branch-label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.branch-note {
+  padding: calc(4rem / 14) calc(8rem / 14);
+  font-size: var(--text-micro);
+  overflow-wrap: anywhere;
+}
+
+.branch-label .branch-note {
+  padding: 0;
+}
+
+.branch-blocked {
+  color: var(--oc-warning-text);
+}
+
+.branch-actions {
+  display: flex;
+  flex-direction: column;
+  padding: 0 0 calc(4rem / 14) calc(28rem / 14);
+}
+
+.branch-action {
+  padding: calc(3rem / 14) calc(8rem / 14);
+  border-radius: 6px;
+  color: var(--oc-fg);
+  font-size: var(--text-meta);
+}
+
+.branch-action:not(:disabled):hover {
+  background: var(--oc-hover);
+}
+
+.branch-danger,
+.branch-danger:not(:disabled):hover {
+  color: var(--oc-error-text);
+}
+
+/* Banners and the running job */
+
+.banners {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 40%;
+  overflow: auto;
+}
+
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(4rem / 14) calc(8rem / 14);
+  margin: 0 calc(8rem / 14) calc(8rem / 14);
+  padding: calc(8rem / 14) calc(10rem / 14);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--oc-warning) 12%, var(--oc-bg));
+  color: var(--oc-muted);
+  font-size: var(--text-micro);
+}
+
+.banner-title {
+  color: var(--oc-warning-text);
+  flex: 1 1 calc(120rem / 14);
+  font-size: var(--text-label);
+  font-weight: 500;
+}
+
+.banner > :not(.banner-title, .banner-actions) {
+  flex: 1 1 100%;
+  order: 2;
+}
+
+/* Beside the title where there is room, so that the banner stays low. */
+.banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  order: 1;
+  gap: calc(6rem / 14);
+}
+
+/* Two answers take a row of their own, below what they answer. A low dock has only the one row. */
+@media (min-height: 301px) {
+  .banner:has(.banner-actions > :nth-child(2)) > .banner-actions {
+    flex: 1 1 100%;
+    order: 3;
+    margin-top: calc(4rem / 14);
+  }
+}
+
+.pane > .banner {
+  margin-top: calc(8rem / 14);
+}
+
+.banner .detail {
+  flex: none;
+  max-height: min(8rem, 12vh);
+  margin: 0;
+  overflow: auto;
+  color: var(--oc-fg);
+}
+
+.job-bar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: calc(6rem / 14);
+  margin-left: auto;
+  color: var(--oc-muted);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
+
+.job-bar > svg {
+  width: 1rem;
+  height: 1rem;
+  color: var(--oc-primary);
+}
+
+.header-repo {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+}
+
+/* The tabs of a repository, and its history */
+
+.views {
+  display: flex;
+  flex: none;
+  padding: 0 calc(8rem / 14) calc(8rem / 14);
+}
+
+#root .view-tabs {
+  flex: 1;
+  min-width: 0;
+}
+
+#root .view-tabs .oc-sdk-tabs {
+  width: 100%;
+}
+
+/* Little padding, so that four labels and a stash count fit a 266 px list. */
+#root .view-tabs .oc-sdk-tab {
+  flex: 1 1 auto;
+  justify-content: center;
+  padding-inline: calc(4rem / 14);
+}
+
+[data-testid='view-repo-select'] {
+  min-width: 0;
+}
+
+[data-testid='view-repo-select'] .oc-sdk-select {
+  min-width: 0;
+}
+
+/* The label names the control for screen readers without taking a line above the toolbar. */
+[data-testid='view-repo-select'] .oc-sdk-field-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+#root [data-testid='view-repo-select'] .oc-sdk-trigger {
+  gap: calc(4rem / 14);
+  max-width: 100%;
+  padding-inline: calc(8rem / 14);
+}
+
+[data-testid='view-repo-select'] .oc-sdk-trigger-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-filters {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: calc(6rem / 14);
+  padding: 0 calc(8rem / 14) calc(8rem / 14);
+}
+
+.history-selects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(4rem / 14);
+}
+
+.history-selects > .kit {
+  flex: 1 1 auto;
+}
+
+.history-selects .oc-sdk-select,
+#root .history-selects .oc-sdk-trigger {
+  width: 100%;
+}
+
+#root .history-selects .oc-sdk-trigger {
+  gap: calc(4rem / 14);
+  padding-inline: calc(8rem / 14);
+}
+
+.history-newer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: calc(4rem / 14);
+  padding: calc(4rem / 14);
+  background: var(--oc-hover);
+  color: var(--oc-primary-text);
+  font-size: var(--text-meta);
+}
+
+.history-day {
+  display: flex;
+  align-items: center;
+  gap: calc(6rem / 14);
+  height: calc(26rem / 14);
+  padding-inline: calc(4rem / 14) calc(8rem / 14);
+  color: var(--oc-muted);
+  font-size: var(--text-micro);
+  font-weight: 500;
+}
+
+.history-end {
+  text-align: center;
+}
+
+.commit-row {
+  display: flex;
+  align-items: center;
+  gap: calc(6rem / 14);
+  width: 100%;
+  height: calc(40rem / 14);
+  padding-inline: calc(4rem / 14) calc(8rem / 14);
+  border-radius: 6px;
+}
+
+/* Without branch lines the text stands where the other lists have theirs. */
+:is(.commit-row, .history-day):not(:has(> .graph)) {
+  padding-left: calc(8rem / 14);
+}
+
+.commit-row:hover {
+  background-color: var(--oc-hover);
+}
+
+.commit-row[aria-current='true'] {
+  background-color: var(--oc-selection);
+}
+
+.graph {
+  height: 100%;
+  fill: none;
+  stroke-width: 1.5;
+}
+
+.commit-text {
+  container-type: inline-size;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.commit-line {
+  display: flex;
+  align-items: center;
+  gap: calc(6rem / 14);
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.commit-subject {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-label);
+  text-overflow: ellipsis;
+}
+
+.commit-meta {
+  gap: 0.5ch;
+  color: var(--oc-muted);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+}
+
+.commit-meta > span {
+  flex: none;
+}
+
+.commit-meta > .commit-author {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container (max-width: calc(340rem / 14)) {
+  .commit-short-hash {
+    display: none;
+  }
+}
+
+.commit-unpushed {
+  width: calc(12rem / 14);
+  height: calc(12rem / 14);
+  margin-left: auto;
+  color: var(--oc-primary);
+}
+
+.refs {
+  display: inline-flex;
+  flex: 0 1 auto;
+  gap: calc(4rem / 14);
+  min-width: 0;
+  max-width: 55%;
+}
+
+.commit-meta > .refs {
+  flex: 0 1000 auto;
+  margin-left: auto;
+  padding-left: calc(6rem / 14);
+}
+
+.commit-meta > .refs + .commit-unpushed {
+  margin-left: calc(4rem / 14);
+}
+
+.commit-meta .ref {
+  line-height: calc(16rem / 14);
+}
+
+.ref {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 calc(6rem / 14);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  color: var(--oc-muted);
+  font-size: var(--text-micro);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ref[data-kind='head'] {
+  border-color: color-mix(in srgb, var(--oc-primary) 40%, transparent);
+  color: var(--oc-primary-text);
+}
+
+.ref-more {
+  flex: none;
+}
+
+.commit-hash {
+  flex: none;
+  font-family: var(--oc-mono);
+}
+
+.pane-header .refs {
+  flex: 1 1 0;
+  max-width: none;
+}
+
+.commit-details {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: calc(12rem / 14);
+  font-size: var(--text-meta);
+}
+
+/* Under the history, which keeps at least 35%. */
+.commit-beside {
+  position: relative;
+  display: flex;
+  flex: none;
+  height: clamp(calc(140rem / 14), var(--details-height, 50%), 65%);
+  border-top: 1px solid var(--edge-muted);
+}
+
+/* An open menu reaches over the diff. At other times the edges to drag lie on top. */
+.commit-beside:has([aria-expanded='true']) {
+  z-index: 2;
+}
+
+/* A long message scrolls by itself, so the files stay in view. */
+.commit-beside .commit-about {
+  max-height: calc(190rem / 14);
+  overflow: auto;
+}
+
+.commit-details h3 {
+  margin: 0 0 calc(4rem / 14);
+  font-size: 1rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.commit-body {
+  margin-top: calc(8rem / 14);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.commit-files-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(8rem / 14);
+  margin: calc(12rem / 14) 0 calc(4rem / 14);
+  color: var(--oc-muted);
+}
+
+.commit-files-head > .kit-wide {
+  flex: 1 1 calc(140rem / 14);
+}
+
+.commit-files .tree-row[aria-current='true'] {
+  background-color: var(--oc-selection);
+}
+
+/* Conflicts. The current side has the green of a new line, and the incoming side is blue. */
+
+.text[data-type='changed'] {
+  background: var(--changed-row);
+}
+
+/* A row in two lines: the file, and what happened to it. */
+.conflict-file {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  padding: calc(4rem / 14) 0;
+}
+
+.file-row:has(.conflict-file) {
+  height: auto;
+}
+
+.conflict-file > .muted {
+  overflow: hidden;
+  font-size: var(--text-micro);
+  text-overflow: ellipsis;
+}
+
+.conflict-count {
+  flex: none;
+  color: var(--oc-warning-text);
+  font-size: var(--text-meta);
+}
+
+.conflict-count[data-done='true'] {
+  color: var(--oc-muted);
+}
+
+.conflict-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(8rem / 14);
+  padding: calc(8rem / 14) calc(12rem / 14);
+  border-bottom: 1px solid var(--edge-muted);
+}
+
+.conflict-bar-end {
+  justify-content: flex-end;
+  border-top: 1px solid var(--edge-muted);
+  border-bottom: 0;
+}
+
+.conflict-position {
+  flex: none;
+  font-size: var(--text-meta);
+}
+
+.conflict-help {
+  flex: 1 1 calc(180rem / 14);
+  font-size: var(--text-meta);
+}
+
+.conflict-bar-end .conflict-help:empty {
+  flex-basis: 0;
+}
+
+/* A narrow bar says why it waits on one line, and has its buttons on the next. */
+@container (max-width: 480px) {
+  .ask-more {
+    display: none;
+  }
+
+  .conflict-bar-end > :is(.conflict-reason, .conflict-help):not(:empty) {
+    flex-basis: 60%;
+  }
+}
+
+/* Why Save and stage waits. It takes a line of its own where the buttons leave no room. */
+.conflict-reason {
+  flex: 1 1 calc(180rem / 14);
+  min-width: 0;
+  font-size: var(--text-meta);
+}
+
+.conflict-reason:empty {
+  flex-basis: 0;
+}
+
+/* One conflict: its choices, then the two sides around the result. It keeps to the view while the lines scroll sideways. */
+.conflict-block {
+  position: sticky;
+  left: 0;
+  width: 100cqw;
+  border-block: 1px solid var(--edge);
+  background: var(--oc-bg);
+}
+
+.conflict-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(6rem / 14);
+  padding: calc(6rem / 14) calc(12rem / 14);
+  border-bottom: 1px solid var(--edge-muted);
+  font-family: var(--oc-font);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+}
+
+.conflict-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(6rem / 14);
+}
+
+#root button.oc-sdk-btn.text-button[aria-pressed='true'] {
+  border-color: var(--oc-primary);
+  background-color: var(--oc-selection);
+}
+
+.conflict-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.conflict-column {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.conflict-column + .conflict-column {
+  border-top: 1px solid var(--edge-muted);
+}
+
+@container (min-width: 720px) {
+  .conflict-columns {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .conflict-column + .conflict-column {
+    border-top: 0;
+    border-left: 1px solid var(--edge-muted);
+  }
+}
+
+/* Drawn over the column, whose rows would paint over a shadow of its own. */
+.conflict-column[data-chosen='true']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 1px solid var(--oc-primary);
+  pointer-events: none;
+}
+
+.conflict-column-head {
+  display: flex;
+  justify-content: space-between;
+  gap: calc(8rem / 14);
+  padding: 0 1ch;
+  color: var(--oc-muted);
+  font-family: var(--oc-font);
+  white-space: nowrap;
+}
+
+.conflict-column-head > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.conflict-column-head > button {
+  flex: none;
+}
+
+/* Each column scrolls its long lines by itself. */
+.conflict-code {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.conflict-rows {
+  min-width: max-content;
+}
+
+.wrapped .conflict-rows {
+  min-width: 0;
+}
+
+.conflict-original {
+  border-bottom: 1px solid var(--edge-muted);
+}
+
+.conflict-nothing,
+.conflict-unsettled {
+  padding: 0 1ch;
+  color: var(--oc-muted);
+  font-family: var(--oc-font);
+}
+
+.conflict-unsettled {
+  flex: 1;
+  border: 1px dashed var(--oc-warning-text);
+  color: var(--oc-warning-text);
+}
+
+#root textarea.conflict-text {
+  box-sizing: border-box;
+  width: 100%;
+  field-sizing: content;
+  min-height: 3lh;
+  padding: 0 1ch;
+  border: 1px solid var(--edge);
+  border-radius: 0;
+  background: var(--oc-bg);
+  color: var(--oc-fg);
+  font: inherit;
+  resize: vertical;
+  tab-size: 2;
+}
+
+#root textarea.conflict-text:focus-visible {
+  border-color: var(--oc-focus);
+  outline: none;
+}
+
+/* A low dock keeps the text: each bar is one line. */
+@media (max-height: 300px) {
+  .conflict-pane > .conflict-bar {
+    flex-wrap: nowrap;
+    padding-block: calc(2rem / 14);
+  }
+
+  /* Two small lines fit beside the buttons. */
+  .conflict-reason {
+    display: -webkit-box;
+    flex-basis: 0;
+    overflow: hidden;
+    font-size: var(--text-micro);
+    line-height: 1.2;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}
+
+/* Beside a chat the buttons say enough. */
+@container (max-width: 480px) {
+  .conflict-help {
+    display: none;
+  }
+}
+
+.conflict-sections {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-size: var(--text-meta);
+}
+
+.conflict-sections section {
+  padding: 0 calc(16rem / 14) calc(16rem / 14);
+}
+
+.conflict-sections h3 {
+  margin: calc(16rem / 14) 0 calc(4rem / 14);
+  font-size: calc(16rem / 14);
+  font-weight: 600;
+}
+
+.conflict-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(8rem / 14);
+  min-height: calc(40rem / 14);
+  margin: 0 calc(-16rem / 14);
+  padding: calc(4rem / 14) calc(12rem / 14);
+  background: color-mix(in srgb, var(--oc-elevated) 80%, transparent);
+  font-size: var(--text-label);
+}
+
+.conflict-section-head > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.conflict-list {
+  margin: calc(12rem / 14) 0;
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  list-style: none;
+}
+
+.conflict-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(6rem / 14) calc(8rem / 14);
+  padding: calc(6rem / 14) calc(12rem / 14);
+}
+
+.conflict-list > li + li {
+  border-top: 1px solid var(--edge-muted);
+}
+
+.conflict-list .conflict-file {
+  flex-basis: calc(180rem / 14);
+}
+
+.conflict-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(6rem / 14);
+}
+
+.banner-ready {
+  background: color-mix(in srgb, var(--oc-success) 12%, var(--oc-bg));
+}
+
+.banner-ready .banner-title {
+  color: var(--oc-success-text);
+}
+
+/* The branch compared with its base */
+
+.compare-head {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(6rem / 14) calc(8rem / 14);
+  padding: 0 calc(8rem / 14) calc(8rem / 14);
+  font-size: var(--text-meta);
+}
+
+.compare-base {
+  display: flex;
+  align-items: center;
+  gap: calc(6rem / 14);
+  min-width: 0;
+}
+
+.compare-base > .kit {
+  min-width: 0;
+}
+
+#root .compare-base .oc-sdk-trigger {
+  gap: calc(4rem / 14);
+  padding-inline: calc(8rem / 14);
+  max-width: calc(220rem / 14);
+}
+
+.compare-summary .counts {
+  margin-left: calc(4rem / 14);
+}
+
+.compare-filter {
+  flex: 1 1 100%;
+}
+
+.compare {
+  display: flex;
+  flex-direction: column;
+  padding: 0 calc(4rem / 14) calc(4rem / 14);
+}
+
+.compare > ul,
+.compare > .list-note {
+  flex: none;
+}
+
+/* It takes the place of the list of changes, so its rows are the same. */
+.compare .tree-row {
+  gap: calc(8rem / 14);
+  height: calc(30rem / 14);
+  font-size: var(--text-label);
+}
+
+.compare .tree-row[aria-current='true'] {
+  background-color: var(--oc-selection);
+}
+
+/* Find in a diff */
+
+.find-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: calc(4rem / 14);
+  padding: calc(4rem / 14) calc(12rem / 14);
+  border-bottom: 1px solid var(--edge-muted);
+}
+
+.find-bar > .kit-wide {
+  flex: 1;
+  min-width: 0;
+}
+
+.find-count {
+  flex: none;
+  color: var(--oc-muted);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.find-bar button.oc-sdk-btn.icon-button {
+  width: calc(24rem / 14);
+  height: calc(24rem / 14);
+}
+
+.find-bar button.oc-sdk-btn.icon-button:not(:hover) {
+  background-color: transparent;
+  color: var(--oc-muted);
+}
+
+.find-bar .icon-button::after {
+  right: 0;
+}
+
+::highlight(diff-find) {
+  background-color: color-mix(in srgb, var(--oc-warning) 35%, transparent);
+}
+
+::highlight(diff-find-current) {
+  background-color: var(--oc-warning);
+  color: var(--oc-bg);
+}
+
+/* Stashes */
+
+.stashes {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 calc(4rem / 14);
+}
+
+.stash-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.stash-head:is(:hover, :has(:focus-visible)) > .row-actions {
+  position: absolute;
+}
+
+.stash-row {
+  display: flex;
+  align-items: center;
+  gap: calc(8rem / 14);
+  width: 100%;
+  min-height: calc(44rem / 14);
+  padding-inline: calc(8rem / 14);
+  border-radius: 6px;
+  cursor: default;
+}
+
+.stash-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.stash-text > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.stash-message {
+  font-size: var(--text-label);
+}
+
+.stash-from {
+  color: var(--oc-muted);
+  font-size: var(--text-micro);
+}
+
+.stash-row[aria-expanded='true'] > .chevron {
+  transform: rotate(90deg);
+}
+
+.stash-file {
+  padding-left: calc(30rem / 14);
+}
+
+.stash-file[aria-current='true'] {
+  background-color: var(--oc-selection);
+}
+
+/* A low dock keeps the list: banners and the job take one line each. The menu leads to the other views. */
+@media (max-height: 300px) {
+  .views:has([data-id='changes'][aria-selected='true']) {
+    display: none;
+  }
+
+  [data-testid='view-repo-select'] {
+    display: none;
+  }
+
+  .history-filters,
+  .compare-filter,
+  .content > .footer {
+    display: none;
+  }
+
+  .compare-head {
+    padding-bottom: calc(4rem / 14);
+  }
+
+  .compare-summary {
+    display: none;
+  }
+
+  .banners {
+    max-height: calc(28rem / 14);
+  }
+
+  .header-title {
+    flex-wrap: nowrap;
+  }
+
+  /* One line: what happened and the way out of it. */
+  .banner {
+    flex-direction: row;
+    align-items: center;
+    margin-bottom: 0;
+    padding-block: 0;
+    white-space: nowrap;
+  }
+
+  .banner > :is(p:not(.banner-title), pre) {
+    display: none;
+  }
+
+  .banner-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .banner-actions {
+    flex-wrap: nowrap;
+  }
+
+  .banner-actions button.oc-sdk-btn {
+    height: calc(24rem / 14);
+  }
+
+}
+
+/* Dialog */
+
+.dialog-meta {
+  display: block;
+}
+
+.dialog-list > li + li {
+  margin-top: calc(6rem / 14);
+}
+
+.dialog-list {
+  max-height: min(calc(180rem / 14), 35vh);
+  margin-top: calc(12rem / 14);
+  overflow: auto;
+  font-size: var(--text-meta);
+  overflow-wrap: anywhere;
+}
+
+pre.dialog-list {
+  padding: calc(8rem / 14);
+}
+
+.dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4rem / 14);
+  margin-top: calc(12rem / 14);
+  font-size: var(--text-meta);
+}
+
+.dialog-choices {
+  gap: calc(8rem / 14);
+  margin-inline: 0;
+  padding: 0;
+  border: 0;
+}
+
+.dialog-choices > legend {
+  float: left;
+  padding: 0;
+}
+
+.dialog-choice {
+  display: flex;
+  align-items: baseline;
+  gap: calc(8rem / 14);
+}
+
+.dialog-choice > input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--oc-primary);
+  translate: 0 calc(2rem / 14);
+}
+
+.git-output {
+  margin-top: calc(12rem / 14);
+  color: var(--oc-muted);
+  font-size: var(--text-meta);
+}
+
+.git-output > summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.git-output > summary:hover {
+  color: var(--oc-fg);
+}
+
+.dialog-toggle {
+  margin-top: calc(12rem / 14);
+  font-size: var(--text-meta);
+}
+
+.dialog-select {
+  position: relative;
+  display: flex;
+}
+
+#root .dialog-select select.oc-sdk-input {
+  width: 100%;
+  padding-right: calc(28rem / 14);
+  appearance: none;
+}
+
+.dialog-select svg {
+  position: absolute;
+  top: 50%;
+  right: calc(8rem / 14);
+  width: calc(14rem / 14);
+  height: calc(14rem / 14);
+  color: var(--oc-muted);
+  pointer-events: none;
+  translate: 0 -50%;
+}
+
+.dialog {
+  width: min(calc(448rem / 14), calc(100vw - 2rem));
+  padding: calc(20rem / 14);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--oc-bg);
+  box-shadow: var(--oc-sdk-float);
+  color: var(--oc-fg);
+}
+
+.dialog::backdrop {
+  background: rgb(0 0 0 / 0.6);
+  backdrop-filter: blur(4px);
+}
+
+.dialog-title {
+  font-weight: 600;
+}
+
+.dialog-body {
+  margin-top: calc(8rem / 14);
+  color: var(--oc-muted);
+  font-size: var(--text-meta);
+  overflow-wrap: anywhere;
+}
+
+.dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: calc(8rem / 14);
+  margin-top: calc(16rem / 14);
+}
+
+.keycap {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: calc(20rem / 14);
+  padding: calc(1rem / 14) calc(5rem / 14);
+  border: 1px solid var(--edge);
+  border-radius: calc(4rem / 14);
+  background: var(--oc-muted-surface);
+  color: var(--oc-muted);
+  font-family: var(--oc-mono);
+  font-size: var(--text-micro);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.shortcuts-list {
+  max-height: calc(100vh - 220rem / 14);
+  margin-top: calc(14rem / 14);
+  overflow-y: auto;
+  font-size: var(--text-meta);
+}
+
+.shortcut-group + .shortcut-group {
+  margin-top: calc(14rem / 14);
+}
+
+.shortcut-group h3 {
+  margin: 0 0 calc(6rem / 14);
+  color: var(--oc-muted);
+  font-size: var(--text-micro);
+  font-weight: 600;
+}
+
+.shortcut-group dl {
+  margin: 0;
+}
+
+.shortcut-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: calc(4rem / 14) calc(12rem / 14);
+  padding: calc(4rem / 14) 0;
+}
+
+.shortcut-row + .shortcut-row {
+  border-top: 1px solid var(--edge-muted);
+}
+
+.shortcut-row dt {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.shortcut-keys {
+  display: inline-flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: calc(4rem / 14);
+  margin: 0;
+}
+
+.shortcut-join {
+  color: var(--oc-muted);
+  font-size: var(--text-micro);
+}
+
+/* Wide frames show the list beside the diff. Narrow frames lay the diff over it, so the list keeps its place. */
+@media (min-width: 600px) {
+  .sidebar {
+    width: min(320px, 100% - 360px);
+    flex: none;
+    border-right: 1px solid var(--edge-muted);
+  }
+
+  .sidebar-alone {
+    width: 100%;
+    border-right: 0;
+  }
+}
+
+@media (max-width: 599px) {
+  .main {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+  }
+}
+
+/* The file the history is narrowed to */
+
+.history-file {
+  display: flex;
+  align-items: center;
+  gap: calc(6rem / 14);
+  min-width: 0;
+  max-width: 100%;
+  padding-left: calc(8rem / 14);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  font-size: var(--text-meta);
+  white-space: nowrap;
+}
+
+/* Blame: who wrote each run of lines stands before its number. */
+
+.blame {
+  --blame-width: clamp(calc(116rem / 14), 32cqw, calc(200rem / 14));
+}
+
+.blame-gutter {
+  position: sticky;
+  left: 0;
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  background: var(--oc-bg);
+}
+
+.blame-run {
+  display: flex;
+  align-self: stretch;
+  align-items: flex-start;
+  gap: 1ch;
+  width: var(--blame-width);
+  padding: 0 1ch;
+  color: var(--oc-muted);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+}
+
+button.blame-run:hover {
+  background: var(--oc-hover);
+  color: var(--oc-fg);
+}
+
+.blame-author {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.blame .unified-row .line-no {
+  position: static;
+}
+
+.blame .unified-row[data-run-start='true'] {
+  box-shadow: inset 0 1px var(--edge-muted);
+}
+
+/* A low dock drops the history's filters, but not the file it is narrowed to. */
+@media (max-height: 300px) {
+  .history-filters:has(.history-file) {
+    display: flex;
+    padding-bottom: calc(4rem / 14);
+  }
+
+  .history-filters:has(.history-file) > .kit-wide,
+  .history-selects:has(.history-file) > .kit {
+    display: none;
+  }
+}
+
+/* Editing commits. It stands where the diff stands. */
+.edit-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+.edit-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.edit-row {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6rem / 14);
+  padding: calc(8rem / 14) calc(12rem / 14);
+  border-bottom: 1px solid var(--edge-muted);
+}
+
+/* A squashed commit leans on the one below it. */
+.edit-row[data-action='squash'] {
+  padding-left: calc(28rem / 14);
+  box-shadow: inset 2px 0 var(--oc-primary);
+}
+
+.edit-row[data-action='drop'] .edit-row-subject {
+  color: var(--oc-muted);
+  text-decoration: line-through;
+}
+
+.edit-row-subject {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.edit-row-tools {
+  display: flex;
+  align-items: center;
+  gap: calc(8rem / 14);
+}
+
+/* A native select with the arrow of the kit's menus. */
+.edit-action {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+
+#root .edit-action select.oc-sdk-input {
+  width: auto;
+  padding-right: calc(28rem / 14);
+  appearance: none;
+}
+
+.edit-action svg {
+  position: absolute;
+  top: 50%;
+  right: calc(8rem / 14);
+  width: calc(14rem / 14);
+  height: calc(14rem / 14);
+  color: var(--oc-muted);
+  pointer-events: none;
+  translate: 0 -50%;
+}
+
+.edit-row-meta {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--oc-muted);
+  font-size: var(--text-meta);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@container (max-width: 380px) {
+  .edit-row-by {
+    display: none;
+  }
+}
+
+.edit-row-note {
+  color: var(--oc-muted);
+  font-size: var(--text-meta);
+}
+
+#root textarea.edit-row-message {
+  field-sizing: content;
+  height: auto;
+  min-height: 4lh;
+  max-height: 12lh;
+  resize: vertical;
+  font-family: var(--oc-mono);
+  font-size: var(--text-meta);
+}
+
+.edit-foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(8rem / 14);
+  padding: calc(8rem / 14) calc(12rem / 14);
+  border-top: 1px solid var(--edge-muted);
+}
+
+.edit-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 calc(8rem / 14);
+  min-width: 0;
+}
+
+.edit-reason {
+  color: var(--oc-warning-text);
+}
+
+.edit-moved {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(8rem / 14);
+  width: 100%;
+  color: var(--oc-warning-text);
+}
+
+.edit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: calc(8rem / 14);
+  margin-left: auto;
+}
+
+/* A low dock keeps the list, and puts the foot on one line. */
+@media (max-height: 300px) {
+  .edit-commits > .pane-header {
+    min-height: 0;
+    padding-block: 0;
+  }
+
+  .edit-row,
+  .edit-foot {
+    padding-block: calc(4rem / 14);
+  }
+}
+
+/* With room for it, a commit takes one line: what to do with it, its message, who and when. */
+@container (min-width: 640px) {
+  .edit-row {
+    display: grid;
+    grid-template-columns: calc(148rem / 14) minmax(0, 1fr) auto auto auto;
+    align-items: center;
+    column-gap: calc(8rem / 14);
+  }
+
+  .edit-row-tools {
+    display: contents;
+  }
+
+  .edit-action {
+    order: 1;
+    grid-row: 1;
+    grid-column: 1;
+  }
+
+  .edit-row-subject {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .edit-row-meta {
+    grid-row: 1;
+    grid-column: 3;
+  }
+
+  .edit-row-tools > .icon-button {
+    grid-row: 1;
+  }
+
+  .edit-row-note,
+  #root textarea.edit-row-message {
+    grid-column: 2 / -1;
+  }
+}

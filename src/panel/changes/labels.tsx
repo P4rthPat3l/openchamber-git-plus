@@ -1,0 +1,74 @@
+import type { FileEntry, RepoState } from '../../contract.ts';
+import type { ListFile } from './rows.ts';
+
+const STATUS_NAMES = {
+  M: 'Modified',
+  T: 'Type changed',
+  A: 'New file',
+  D: 'Deleted',
+  R: 'Renamed',
+  U: 'Conflicted',
+  '?': 'Untracked',
+} satisfies Record<ListFile['status'], string>;
+
+export function StatusLetter({ status }: Pick<ListFile, 'status'>) {
+  return (
+    <span className="status" data-status={status} title={STATUS_NAMES[status]} aria-label={STATUS_NAMES[status]}>
+      {status === 'U' ? '!' : status}
+    </span>
+  );
+}
+
+/** The file name in full, then its folder in a muted colour. */
+export function PathLabel({ path, from, status }: { path: string; from?: string; status?: ListFile['status'] }) {
+  const slash = path.lastIndexOf('/');
+  return (
+    <span className="path" data-status={status}>
+      {from ? (
+        <>
+          <Folder path={from} />
+          <span className="path-arrow"> → </span>
+        </>
+      ) : null}
+      <span className="path-name">{path.slice(slash + 1)}</span>
+      {slash > 0 ? <Folder path={path.slice(0, slash)} /> : null}
+    </span>
+  );
+}
+
+/** Where room is short the last part stays, as it tells files apart, and what leads to it goes first. */
+function Folder({ path }: { path: string }) {
+  const slash = path.lastIndexOf('/');
+  return (
+    <span className="path-folder">
+      {slash > 0 ? <span className="path-start">{path.slice(0, slash)}</span> : null}
+      <span className="path-end">{path.slice(Math.max(slash, 0))}</span>
+    </span>
+  );
+}
+
+export function DiffCount({ additions, deletions }: Pick<FileEntry, 'additions' | 'deletions'>) {
+  if (!additions && !deletions) return null;
+  return (
+    <span className="counts">
+      {additions ? <span className="additions">+{additions}</span> : null}
+      {deletions ? <span className="deletions">−{deletions}</span> : null}
+    </span>
+  );
+}
+
+/** Commits to pull and to push. Nothing shows for a branch level with its upstream. */
+export function SyncCounts({ upstream, testId }: Pick<RepoState, 'upstream'> & { testId?: string }) {
+  if (!upstream || (!upstream.ahead && !upstream.behind)) return null;
+  const commits = (count: number) => `${count} ${count === 1 ? 'commit' : 'commits'}`;
+  const parts = [
+    upstream.behind ? `${commits(upstream.behind)} behind ${upstream.remote}/${upstream.branch}` : null,
+    upstream.ahead ? `${commits(upstream.ahead)} ahead of ${upstream.remote}/${upstream.branch}` : null,
+  ].filter((part): part is string => part !== null);
+  return (
+    <span className="counts muted" role="group" title={parts.join(', ')} aria-label={parts.join(', ')} data-testid={testId}>
+      {upstream.behind ? <span aria-hidden="true">↓{upstream.behind}</span> : null}
+      {upstream.ahead ? <span aria-hidden="true">↑{upstream.ahead}</span> : null}
+    </span>
+  );
+}
