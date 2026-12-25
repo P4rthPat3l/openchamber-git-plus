@@ -284,7 +284,11 @@ export function App({ host }: { host: Host }) {
   // Jobs this panel started, then those `/state` found, such as after Git+ was reopened.
   const jobs = [
     ...(actions.job ? [actions.job] : []),
-    ...repos.flatMap(({ state }) => (state.job?.status === 'running' ? [{ root: state.root, id: state.job.id, kind: state.job.kind }] : [])),
+    ...repos.flatMap(({ state }) =>
+      state.job?.status === 'running'
+        ? [{ root: state.root, id: state.job.id, kind: state.job.kind, ...(state.job.branch ? { branch: state.job.branch } : {}) }]
+        : [],
+    ),
   ];
   const cancelJob = (root: string, id: string) =>
     post(host, '/job/cancel', { repo: root, id }).catch((error) => actions.report('cancel', toFailure(error)));

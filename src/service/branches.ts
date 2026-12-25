@@ -1,5 +1,5 @@
 import type { Branch, BranchesAnswer, BranchRequest } from '../contract.ts';
-import { git, gitToEnd, runGit, ServiceError } from './git.ts';
+import { commitOf, git, gitToEnd, runGit, ServiceError } from './git.ts';
 import { refuseDuringOperation } from './operations.ts';
 import { bringBack } from './stash.ts';
 import { readStatus } from './state.ts';
@@ -9,7 +9,7 @@ export async function readBranches(root: string): Promise<BranchesAnswer> {
   const [heads, remotes, names] = await Promise.all([
     git(root, [
       'for-each-ref', '--sort=-committerdate',
-      '--format=%(refname:lstrip=2)%00%(objectname)%00%(committerdate:unix)%00%(upstream:short)%00%(worktreepath)', 'refs/heads',
+      '--format=%(refname:lstrip=2)%00%(objectname)%00%(committerdate:unix)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)%00%(worktreepath)', 'refs/heads',
     ]),
     // `origin/HEAD` only points at another branch.
     git(root, [
@@ -23,8 +23,12 @@ export async function readBranches(root: string): Promise<BranchesAnswer> {
   const known = lines(names).sort((a, b) => b.length - a.length);
   return {
     local: lines(heads).map((line): Branch => {
-      const [name = '', oid = '', time = '', upstream, worktree] = line.split('\0');
-      return { name, oid, time: Number(time), upstream: upstream || undefined, worktree: worktree || undefined };
+      const [name = '', oid = '', time = '', remote = '', remoteRef = '', trackingRef = '', worktree] = line.split('\0');
+      const upstream =
+        remote && remote !== '.' && remoteRef.startsWith('refs/heads/') && trackingRef.startsWith('refs/remotes/')
+          ? { remote, branch: remoteRef.slice('refs/heads/'.length) }
+          : undefined;
+      return { name, oid, time: Number(time), ...(upstream ? { upstream } : {}), worktree: worktree || undefined };
     }),
     remote: lines(remotes).flatMap((line): Branch[] => {
       const [full = '', oid = '', time = '', symref] = line.split('\0');
@@ -76,14 +80,6 @@ async function stashAndSwitch(root: string, name: string, args: string[]): Promi
     if ((await bringBack(root, stashed)) !== 'all') throw new ServiceError('GIT_FAILED', `could not switch to ${name}. Your changes are in the stash list`);
     throw error;
   }
-}
-
-export async function commitOf(root: string, ref: string): Promise<string> {
-  const { code, stdout } = await runGit(root, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`]);
-  // Git 2.30 prints the option back before the answer.
-  const oid = stdout.toString('utf8').trim().split('\n').at(-1);
-  if (code !== 0 || !oid) throw new ServiceError('BAD_REQUEST', `${ref} is not a commit`);
-  return oid;
 }
 
 async function switchTo(root: string, args: string[]): Promise<void> {

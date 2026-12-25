@@ -2268,7 +2268,14 @@ button.line-pick:focus-visible {
 
 #root .branch-actions {
   width: max-content;
-  max-width: min(calc(320rem / 14), calc(100vw - 8px));
+  max-width: calc(100vw - 8px);
+}
+
+/* Long branch names stay whole: the popup widens up to the viewport, then the label wraps. */
+#root .branch-actions .oc-sdk-option-label {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 #root :is(.context-menu, .branch-actions) .oc-sdk-option[data-destructive='true'] {

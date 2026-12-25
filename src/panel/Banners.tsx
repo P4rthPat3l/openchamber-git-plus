@@ -158,7 +158,7 @@ export function JobBar({ job, onCancel }: { job: RunningJob; onCancel: (root: st
     <span className="job-bar" data-testid="job-bar" role="status">
       <RiLoader4Line className="spin" aria-hidden="true" />
       <span className="job-label" data-testid="job-spinner">
-        {t(JOB_LABELS[job.kind])}
+        {t(JOB_LABELS[job.kind], { branch: job.branch ?? '' })}
       </span>
       <IconButton testId="job-cancel-button" label={t('common.cancel')} onClick={() => onCancel(job.root, job.id)}>
         <RiCloseLine />

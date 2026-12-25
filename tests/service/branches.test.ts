@@ -54,9 +54,16 @@ test('lists local and remote branches, and switches to a remote one with trackin
   git(repo, 'remote', 'add', 'team/origin', remote);
   git(repo, 'push', '-q', '-u', 'team/origin', 'main', 'side');
   git(repo, 'branch', '-qD', 'side');
+  git(repo, 'branch', 'local-track', 'main');
+  git(repo, 'config', 'branch.local-track.remote', '.');
+  git(repo, 'config', 'branch.local-track.merge', 'refs/heads/main');
 
   const { body } = await service.post<BranchesAnswer>('/branches', { repo });
-  expect(body.local).toMatchObject([{ name: 'main', upstream: 'team/origin/main', worktree: repo }]);
+  expect(body.local.find(({ name }) => name === 'main')).toMatchObject({
+    upstream: { remote: 'team/origin', branch: 'main' },
+    worktree: repo,
+  });
+  expect(body.local.find(({ name }) => name === 'local-track')?.upstream).toBeUndefined();
   expect(body.remote.map(({ name, remote: of }) => `${of} ${name}`).sort()).toEqual(['team/origin main', 'team/origin side']);
 
   expect(await branch(repo, { action: 'switch', name: 'side', remote: 'team/origin' })).toEqual(OK);

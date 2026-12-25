@@ -1,10 +1,12 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { Job, RemoteRequest, SyncRequest, WebAnswer } from '../contract.ts';
 import { spawn } from 'node:child_process';
-import { git, gitEnv, runGit, ServiceError } from './git.ts';
 import { resumeAutoFetch, stopAutoFetch } from './auto-fetch.ts';
-import { AUTH_FAILED, startJob } from './jobs.ts';
-import { refuseDuringOperation } from './operations.ts';
-import { readStatus } from './state.ts';
+import { commitOf, git, gitEnv, runGit, ServiceError } from './git.ts';
+import { AUTH_FAILED, startJob, type Outcome, type Run } from './jobs.ts';
+import { readOperation, refuseDuringOperation } from './operations.ts';
+import { parseWorktrees, readStatus } from './state.ts';
 
 const MAX_PREVIEW = 100;
 
@@ -30,23 +32,30 @@ async function requireCheckedOut(root: string, branch: string): Promise<void> {
 }
 
 export function startSync(root: string, request: SyncRequest): Promise<Job> {
-  return startJob(root, { jobId: request.jobId, kind: request.action }, async () => {
-    // A fetch changes no branch or file, so it may run while a merge is open.
-    if (!['fetch', 'unshallow', 'delete-remote'].includes(request.action)) await refuseDuringOperation(root);
-    const args = await commandFor(root, request);
-    return async (run) => {
-      // Both would lock the same remote-tracking branches.
-      await stopAutoFetch();
-      const { isDone, stdout, output } = await run(args);
-      if (!isDone) return { error: failureOf(request.action, stdout, output) };
-      // Signing in worked.
-      resumeAutoFetch(root);
-      return request.action === 'preview' ? { result: await readReplaced(root, request.branch) } : {};
-    };
-  });
+  return startJob(
+    root,
+    { jobId: request.jobId, kind: request.action, ...(request.action === 'update' ? { branch: request.branch } : {}) },
+    async () => {
+      // A fetch changes no branch or file, so it may run while a merge is open.
+      if (!['fetch', 'unshallow', 'delete-remote'].includes(request.action)) await refuseDuringOperation(root);
+      if (request.action === 'update') return prepareUpdate(root, request);
+      const args = await commandFor(root, request);
+      return async (run) => {
+        // Both would lock the same remote-tracking branches.
+        await stopAutoFetch();
+        const { isDone, stdout, output } = await run(args);
+        if (!isDone) return { error: failureOf(request.action, stdout, output) };
+        // Signing in worked.
+        resumeAutoFetch(root);
+        return request.action === 'preview' ? { result: await readReplaced(root, request.branch) } : {};
+      };
+    },
+  );
 }
 
-async function commandFor(root: string, request: SyncRequest): Promise<string[]> {
+type CommandRequest = Exclude<SyncRequest, { action: 'update' }>;
+
+async function commandFor(root: string, request: CommandRequest): Promise<string[]> {
   if (request.action === 'fetch') return ['fetch', '--all'];
   if (request.action === 'unshallow') return ['fetch', '--unshallow'];
   if (request.action === 'pull' || request.action === 'pull-rebase') {
@@ -86,11 +95,147 @@ async function hasPullSettings(root: string, branch: string): Promise<boolean> {
 }
 
 function failureOf(action: SyncRequest['action'], stdout: string, output: string): NonNullable<Job['error']> {
-  const message = `git ${['fetch', 'unshallow', 'preview'].includes(action) ? 'fetch' : action.startsWith('pull') ? 'pull' : 'push'} failed`;
+  const message = `git ${['fetch', 'unshallow', 'preview', 'update'].includes(action) ? 'fetch' : action.startsWith('pull') ? 'pull' : 'push'} failed`;
   if (AUTH_FAILED.test(output)) return { code: 'AUTH', message, output };
   // `[remote rejected]` is the server's own rule, which pulling first does not solve.
   if (/^!\t.*\t\[rejected\]/m.test(stdout)) return { code: 'REJECTED', message, output };
   return { code: 'GIT_FAILED', message, output };
+}
+
+type UpdateRequest = Extract<SyncRequest, { action: 'update' }>;
+type UpstreamRef = { remote: string; remoteRef: string; trackingRef: string };
+
+function updateError(message: string, output = ''): Outcome {
+  return { error: { code: 'GIT_FAILED', message, output } };
+}
+
+async function readBranchUpstream(root: string, branch: string): Promise<UpstreamRef | null> {
+  const output = (
+    await git(root, [
+      'for-each-ref',
+      '--format=%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)',
+      `refs/heads/${branch}`,
+    ])
+  )
+    .toString('utf8')
+    .replace(/\r?\n$/, '');
+  const [remote = '', remoteRef = '', trackingRef = ''] = output.split('\0');
+  if (!remote || remote === '.' || !remoteRef.startsWith('refs/heads/') || !trackingRef.startsWith('refs/remotes/')) return null;
+  return { remote, remoteRef, trackingRef };
+}
+
+async function worktreesWithBranch(root: string, branch: string): Promise<string[]> {
+  const output = (await git(root, ['worktree', 'list', '--porcelain'])).toString('utf8');
+  return parseWorktrees(output)
+    .filter((entry) => entry.branch === branch)
+    .map(({ path }) => path);
+}
+
+async function commitOrNull(root: string, ref: string): Promise<string | null> {
+  try {
+    return await commitOf(root, ref);
+  } catch (error) {
+    if (error instanceof ServiceError && error.code === 'BAD_REQUEST') return null;
+    throw error;
+  }
+}
+
+async function isAncestor(root: string, older: string, newer: string): Promise<boolean> {
+  const { code, stderr } = await runGit(root, ['merge-base', '--is-ancestor', older, newer]);
+  if (code === 0) return true;
+  if (code === 1) return false;
+  throw new ServiceError('GIT_FAILED', 'git merge-base failed', stderr);
+}
+
+async function commitCount(root: string, range: string): Promise<number> {
+  const { code, stdout, stderr } = await runGit(root, ['rev-list', '--count', range]);
+  if (code !== 0) throw new ServiceError('GIT_FAILED', 'git rev-list failed', stderr);
+  return Number(stdout.toString('utf8').trim());
+}
+
+/**
+ * Fast-forwards another local branch from the remote branch the menu showed. The fetch and any write run
+ * through the job's `run`, so Cancel stops them. Only local reads run outside it.
+ */
+async function prepareUpdate(root: string, request: UpdateRequest): Promise<(run: Run) => Promise<Outcome>> {
+  const branch = await requireBranchName(root, request.branch);
+  const remote = await requireRemote(root, request.remote);
+  const upstream = await requireBranchName(root, request.upstream);
+  if ((await readStatus(root)).branch === branch) throw new ServiceError('STALE', `${branch} is now checked out`);
+  if (!(await commitOrNull(root, `refs/heads/${branch}`))) throw new ServiceError('STALE', `${branch} no longer exists`);
+  const found = await readBranchUpstream(root, branch);
+  if (!found || found.remote !== remote || found.remoteRef !== `refs/heads/${upstream}`) {
+    throw new ServiceError('STALE', `${branch} now tracks a different branch`);
+  }
+
+  return async (run) => {
+    await stopAutoFetch();
+    const fetched = await run(['fetch', remote, `+${found.remoteRef}:${found.trackingRef}`]);
+    if (!fetched.isDone) return { error: failureOf('update', fetched.stdout, fetched.output) };
+    // Signing in worked.
+    resumeAutoFetch(root);
+
+    // A terminal or another frame can move the branch while the fetch runs.
+    if ((await readStatus(root)).branch === branch) return updateError(`${branch} is now checked out`);
+    const after = await readBranchUpstream(root, branch);
+    if (!after || after.remote !== remote || after.remoteRef !== found.remoteRef || after.trackingRef !== found.trackingRef) {
+      return updateError(`${branch} now tracks a different branch`);
+    }
+    const localTip = await commitOrNull(root, `refs/heads/${branch}`);
+    if (!localTip) return updateError(`${branch} no longer exists`);
+    const remoteTip = await commitOrNull(root, found.trackingRef);
+    if (!remoteTip) return updateError(`${remote}/${upstream} no longer exists`);
+
+    if (localTip === remoteTip) return { update: { outcome: 'up-to-date', behind: 0, ahead: 0 } };
+
+    if (await isAncestor(root, localTip, remoteTip)) {
+      const behind = await commitCount(root, `${localTip}..${remoteTip}`);
+      const worktrees = await worktreesWithBranch(root, branch);
+      if (worktrees.some((path) => resolve(path) === resolve(root))) return updateError(`${branch} is now checked out`);
+      if (worktrees.length > 1) {
+        return { update: { outcome: 'blocked', behind, ahead: 0, worktrees, blockedBy: 'multiple' } };
+      }
+      const [tree] = worktrees;
+      if (!tree) {
+        const updated = await run([
+          'update-ref', '-m', `Git+ update ${branch} to ${remote}/${upstream}`, `refs/heads/${branch}`, remoteTip, localTip,
+        ]);
+        if (!updated.isDone) return updateError('git update-ref failed', updated.output);
+        return { update: { outcome: 'updated', behind, ahead: 0 } };
+      }
+      if (!existsSync(tree)) return updateError(`${branch} is checked out in ${tree}, which no longer exists`);
+      const treeStatus = await readStatus(tree);
+      const operation = await readOperation(tree, treeStatus);
+      const hasChanges =
+        treeStatus.staged.length > 0 ||
+        treeStatus.conflicted.length > 0 ||
+        treeStatus.unstaged.some(({ status }) => status !== '?');
+      if (operation || hasChanges) {
+        return {
+          update: {
+            outcome: 'blocked',
+            behind,
+            ahead: 0,
+            worktrees: [tree],
+            blockedBy: operation ? 'operation' : 'changes',
+          },
+        };
+      }
+      const merged = await run(['-C', tree, 'merge', '--ff-only', remoteTip]);
+      if (!merged.isDone) return updateError('git merge failed', merged.output);
+      return { update: { outcome: 'updated', behind, ahead: 0, worktrees: [tree] } };
+    }
+
+    if (await isAncestor(root, remoteTip, localTip)) {
+      const ahead = await commitCount(root, `${remoteTip}..${localTip}`);
+      return { update: { outcome: 'up-to-date', behind: 0, ahead } };
+    }
+
+    const behind = await commitCount(root, `${localTip}..${remoteTip}`);
+    const ahead = await commitCount(root, `${remoteTip}..${localTip}`);
+    const worktrees = await worktreesWithBranch(root, branch);
+    return { update: { outcome: 'diverged', behind, ahead, ...(worktrees.length > 0 ? { worktrees } : {}) } };
+  };
 }
 
 /** The commits of the branch that was just fetched which a force push would drop. */

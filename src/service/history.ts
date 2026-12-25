@@ -1,7 +1,6 @@
 import type { AuthorsRequest, ChangedFile, CommitDetails, CommitDiffRequest, CommitReadRequest, DiffAnswer, LogAnswer, LogCommit, LogRequest, Ref } from '../contract.ts';
-import { commitOf } from './branches.ts';
 import { diffCommits, emptyTree, readChangedFiles } from './diff.ts';
-import { git, gitRecords, runGit, ServiceError } from './git.ts';
+import { commitOf, git, gitRecords, runGit, ServiceError } from './git.ts';
 
 const PAGE = 100;
 const FILES_PAGE = 200;

@@ -5655,6 +5655,7 @@ var syncRequest = discriminatedUnion("action", [
   object({ repo: folder, jobId, action: literal("unshallow") }),
   object({ repo: folder, jobId, action: literal("pull"), branch: refName }),
   object({ repo: folder, jobId, action: literal("pull-rebase"), branch: refName }),
+  object({ repo: folder, jobId, action: literal("update"), branch: refName, remote: refName, upstream: refName }),
   object({ repo: folder, jobId, action: literal("push"), branch: refName, remote: refName, target: refName, confirmed: boolean2().optional() }),
   object({ repo: folder, jobId, action: literal("publish"), branch: refName, remote: refName }),
   object({ repo: folder, jobId, action: literal("preview"), branch: refName, remote: refName, target: refName }),
@@ -5877,6 +5878,14 @@ async function gitToEnd(cwd, args, input) {
     throw new ServiceError("GIT_FAILED", `git ${commandOf(args)} failed`, stderr || stdout.toString("utf8"));
   return stdout;
 }
+async function commitOf(cwd, ref) {
+  const { code, stdout } = await runGit(cwd, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
+  const oid = stdout.toString("utf8").trim().split(`
+`).at(-1);
+  if (code !== 0 || !oid)
+    throw new ServiceError("BAD_REQUEST", `${ref} is not a commit`);
+  return oid;
+}
 async function* gitRecords(cwd, args, input) {
   const child = start(cwd, args, input, TIMEOUT_MS);
   let stderr = "";
@@ -5950,14 +5959,14 @@ function latestJob(root) {
 }
 var isJobAtWork = (root) => jobs.get(root)?.isAtWork === true;
 var isAnyJobRunning = () => [...jobs.values()].some(({ job }) => job.status === "running");
-function startJob(root, { jobId, kind }, prepare) {
+function startJob(root, { jobId, kind, branch }, prepare) {
   const known = latestJob(root);
   if (known?.id === jobId)
     return Promise.resolve(known);
   return new Promise((resolve, reject) => {
     withLock(root, async () => {
       const work = await prepare();
-      const running = { job: { id: jobId, kind, status: "running" }, isAtWork: true };
+      const running = { job: { id: jobId, kind, status: "running", ...branch ? { branch } : {} }, isAtWork: true };
       const { job } = running;
       jobs.set(root, running);
       resolve(job);
@@ -6144,14 +6153,298 @@ import { existsSync as existsSync3 } from "node:fs";
 import { mkdir as mkdir2, readFile as readFile4, rm as rm3, stat, writeFile as writeFile3 } from "node:fs/promises";
 import { join as join7 } from "node:path";
 
+// src/service/history.ts
+var PAGE = 100;
+var FILES_PAGE = 200;
+var MAX_AUTHORS = 200;
+var MAX_TIPS = 1000;
+var LOG = ["log", "-z", "--decorate=full", "--no-show-signature", "--encoding=UTF-8"];
+var lines = (output) => output.toString("utf8").split(`
+`).filter(Boolean);
+async function readTips(root, scope) {
+  if (scope !== "all") {
+    const ref = scope === "head" ? "HEAD" : scope.ref;
+    const { code } = await runGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+    return { tips: scope === "head" && code !== 0 ? [] : [await commitOf(root, ref)], isCapped: false };
+  }
+  const branches = await git(root, ["for-each-ref", "--sort=-committerdate", "--format=%(objectname)", "refs/heads", "refs/remotes"]);
+  const { code, stdout } = await runGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+  const tips = [...new Set([...code === 0 ? lines(stdout) : [], ...lines(branches)])];
+  return { tips: tips.slice(0, MAX_TIPS), isCapped: tips.length > MAX_TIPS };
+}
+async function hasFile(root, rev, path) {
+  const entry = (await git(root, ["ls-tree", "-z", rev, "--", path])).toString("utf8");
+  return entry !== "" && entry.split(" ")[1] !== "tree";
+}
+async function renamedSince(root, from, to, path) {
+  const args = ["log", "-z", "--reverse", "--topo-order", "--no-show-signature", "-M", "--diff-filter=RD", "--name-status", "--format=", `${from}..${to}`];
+  let name = path;
+  let code = "";
+  let old;
+  let isDeleted = false;
+  for await (const item of gitRecords(root, args, "")) {
+    if (!code)
+      code = item.trimStart().charAt(0);
+    else if (code === "R" && old === undefined)
+      old = item;
+    else {
+      if (code === "D")
+        isDeleted ||= item === name;
+      else if (!isDeleted && old === name)
+        name = item;
+      code = "";
+      old = undefined;
+    }
+  }
+  return name;
+}
+async function stagedFrom(root, path) {
+  const output = await git(root, ["diff", "--cached", "-M", "--diff-filter=R", "--name-status", "-z", "HEAD"]);
+  const items = output.toString("utf8").split("\x00");
+  for (let index = 0;index + 2 < items.length; index += 3)
+    if (items[index + 2] === path)
+      return items[index + 1];
+}
+async function readFileStart(root, { path, origPath, from }) {
+  const { code, stdout } = await runGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+  if (code !== 0)
+    return { tip: null, path };
+  const head = stdout.toString("utf8").trim();
+  const start = from ?? head;
+  const renamedFrom = async () => start === head ? await stagedFrom(root, path) : undefined;
+  const name = await hasFile(root, start, path) ? path : await renamedFrom() ?? origPath ?? path;
+  if (start !== head) {
+    const isBehind = (await runGit(root, ["merge-base", "--is-ancestor", start, head])).code === 0;
+    if (isBehind)
+      return { tip: head, path: await renamedSince(root, start, head, name) };
+    if (!await hasFile(root, head, name))
+      return { tip: start, path: name };
+  }
+  return { tip: head, path: name };
+}
+async function readLog(root, request) {
+  const start = request.file && !request.tips ? await readFileStart(root, request.file) : undefined;
+  const path = start?.path ?? request.file?.path;
+  const { tips, isCapped } = request.tips ? { tips: request.tips, isCapped: false } : start ? { tips: start.tip ? [start.tip] : [], isCapped: false } : await readTips(root, request.scope);
+  const named = path === undefined ? {} : { path };
+  if (tips.length === 0)
+    return { tips, commits: [], total: 0, isDone: true, isShallow: false, isCapped, ...named };
+  const isFiltered = Boolean(path !== undefined || request.query?.trim() || request.author || request.since);
+  const [{ commits, isDone }, unpushed, total, shallow] = await Promise.all([
+    readPage(root, tips, request, path),
+    readUnpushed(root, tips),
+    request.tips || isFiltered ? undefined : git(root, ["rev-list", "--count", "--stdin"], tips.join(`
+`)),
+    git(root, ["rev-parse", "--is-shallow-repository"])
+  ]);
+  return {
+    tips,
+    commits: commits.map((commit) => ({ ...commit, isPushed: unpushed !== "all" && !unpushed.has(commit.oid) })),
+    total: total && Number(total.toString("utf8")),
+    isDone,
+    isShallow: shallow.toString("utf8").trim() === "true",
+    isCapped,
+    ...named
+  };
+}
+async function* logRecords(root, args, tips, path) {
+  if (path === undefined) {
+    for await (const record of gitRecords(root, args, tips.join(`
+`)))
+      yield { record };
+    return;
+  }
+  const followed = [...args, "--follow", "--name-status", "-M", "--root", "--", path];
+  let commit;
+  let code = "";
+  let names = [];
+  for await (const item of gitRecords(root, followed, tips.join(`
+`))) {
+    if (!code) {
+      if (item.startsWith("\x01")) {
+        if (commit?.file)
+          yield commit;
+        commit = { record: item.slice(1) };
+      } else
+        code = item.trimStart().charAt(0);
+      continue;
+    }
+    names.push(item);
+    if (names.length < (code === "R" || code === "C" ? 2 : 1))
+      continue;
+    const [first = "", second] = names;
+    const name = second ?? first;
+    if (commit && !name.startsWith(`${path}/`)) {
+      commit.file = {
+        path: name,
+        ...code === "R" ? { origPath: first } : {},
+        status: code === "M" || code === "D" || code === "R" || code === "T" ? code : "A",
+        additions: null,
+        deletions: null
+      };
+    }
+    code = "";
+    names = [];
+  }
+  if (commit?.file)
+    yield commit;
+}
+async function readPage(root, tips, { query, author, since, skip }, path) {
+  const wanted = query?.trim().toLowerCase() ?? "";
+  const commits = [];
+  let skipped = 0;
+  const format = `--format=${path === undefined ? "" : "%x01"}%H%n%P%n%aN%n%ct%n%D%n%s%n%B`;
+  const args = [...LOG, "--stdin", "--date-order", ...since ? [`--since=${since}`] : [], format];
+  for await (const { record, file } of logRecords(root, args, tips, path)) {
+    const [oid = "", parents = "", name = "", time = "", refs = "", subject = "", ...message] = record.split(`
+`);
+    if (author && name !== author)
+      continue;
+    if (wanted && !oid.startsWith(wanted) && !name.toLowerCase().includes(wanted) && !message.join(`
+`).toLowerCase().includes(wanted))
+      continue;
+    if (skipped < skip) {
+      skipped += 1;
+      continue;
+    }
+    if (commits.length === PAGE)
+      return { commits, isDone: false };
+    commits.push({ oid, parents: parents.split(" ").filter(Boolean), author: name, time: Number(time), refs: parseRefs(refs), subject, ...file ? { file } : {} });
+  }
+  return { commits, isDone: true };
+}
+async function readUnpushed(root, tips) {
+  if ((await git(root, ["for-each-ref", "--count=1", "refs/remotes"])).length === 0)
+    return "all";
+  return new Set(lines(await git(root, ["rev-list", "--stdin", "--not", "--remotes"], tips.join(`
+`))));
+}
+function parseRefs(text) {
+  return text.split(", ").flatMap((entry) => {
+    if (entry === "HEAD")
+      return [{ kind: "head", name: "HEAD" }];
+    const [, prefix, kind, name = ""] = /^(HEAD -> |tag: )?refs\/(heads|remotes|tags)\/(.+)$/.exec(entry) ?? [];
+    if (kind === "heads")
+      return [{ kind: prefix ? "head" : "branch", name }];
+    if (kind === "tags")
+      return [{ kind: "tag", name }];
+    return kind === "remotes" && !name.endsWith("/HEAD") ? [{ kind: "remote", name }] : [];
+  });
+}
+async function readAuthors(root, { tips }) {
+  const counts = new Map;
+  for await (const name of gitRecords(root, [...LOG, "--stdin", "--format=%aN"], tips.join(`
+`))) {
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return [...counts].sort(([, a], [, b]) => b - a).slice(0, MAX_AUTHORS).map(([name]) => name);
+}
+async function readParents(root, oid) {
+  const output = await git(root, ["log", "-1", "--no-show-signature", "--format=%P", oid]);
+  return output.toString("utf8").trim().split(" ").filter(Boolean);
+}
+async function sidesOf(root, oid, parents, wanted) {
+  if (wanted && !parents.includes(wanted))
+    throw new ServiceError("BAD_REQUEST", `${wanted} is not a parent of ${oid}`);
+  return [wanted ?? parents[0] ?? await emptyTree(root), oid];
+}
+async function readCommit(root, { oid, parent, filter, skip }) {
+  const output = await git(root, [...LOG, "-1", "--format=%P%n%aN%n%aE%n%at%n%B", oid]);
+  const [parentOids = "", author = "", email = "", time = "", ...message] = output.toString("utf8").replace(/\0$/, "").split(`
+`);
+  const parents = parentOids.split(" ").filter(Boolean);
+  const files = await readChangedFiles(root, await sidesOf(root, oid, parents, parent));
+  const wanted = filter?.trim().toLowerCase() ?? "";
+  const matches = files.filter(({ path, origPath }) => `${path}
+${origPath ?? ""}`.toLowerCase().includes(wanted));
+  const sum = (count) => files.reduce((total, file) => total + (count(file) ?? 0), 0);
+  return {
+    message: message.join(`
+`).trim(),
+    author,
+    email,
+    time: Number(time),
+    parents,
+    files: matches.slice(skip, skip + FILES_PAGE),
+    matching: matches.length,
+    total: files.length,
+    additions: sum(({ additions }) => additions),
+    deletions: sum(({ deletions }) => deletions)
+  };
+}
+async function readCommitDiff(root, request) {
+  return diffCommits(root, await sidesOf(root, request.oid, await readParents(root, request.oid), request.parent), request);
+}
+
+// src/service/reset.ts
+import { lstat as lstat3 } from "node:fs/promises";
+import { join as join6 } from "node:path";
+
+// src/service/commit.ts
+var MAX_FILE_DIFF = 60000;
+var MAX_DIFFS = 2000000;
+async function headOid(root) {
+  const { code, stdout } = await runGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+  return code === 0 ? stdout.toString("utf8").trim() : null;
+}
+function startCommit(root, request) {
+  const { jobId, message, amend, noVerify, expectedHead } = request;
+  return startJob(root, { jobId, kind: "commit" }, async () => {
+    const before = await headOid(root);
+    if (amend && before !== expectedHead)
+      throw new ServiceError("STALE", "the last commit changed since you chose to amend it");
+    return async (run) => {
+      const args = ["commit", "-F", "-", ...amend ? ["--amend"] : [], ...noVerify ? ["--no-verify"] : []];
+      const { isDone, output } = await run(args, message);
+      const after = await headOid(root);
+      if (after !== null && (isDone || after !== before))
+        return { committed: after };
+      return { error: { code: "GIT_FAILED", message: "nothing was committed", output } };
+    };
+  });
+}
+async function readHead(root) {
+  const oid = await headOid(root);
+  if (oid === null)
+    return null;
+  const [message, remoteBranches] = await Promise.all([
+    git(root, ["log", "-1", "--no-show-signature", "--format=%B", oid]),
+    git(root, ["branch", "-r", "--contains", oid])
+  ]);
+  return { oid, message: message.toString("utf8").trim(), isPushed: remoteBranches.length > 0 };
+}
+async function readPrompt(root) {
+  const patch = await git(root, [
+    "-c",
+    "core.quotePath=false",
+    "diff",
+    "--cached",
+    "-M",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--src-prefix=a/",
+    "--dst-prefix=b/"
+  ]);
+  let room = MAX_DIFFS;
+  const files = patch.toString("utf8").split(/^(?=diff --git )/m).filter(Boolean).map((whole) => {
+    const name = whole.slice(0, whole.indexOf(`
+`)).split(" b/").at(-1) ?? "";
+    const diff = whole.slice(0, Math.min(MAX_FILE_DIFF, room));
+    room -= diff.length;
+    return { name, size: whole.length, diff };
+  });
+  return { files };
+}
+
 // src/service/operations.ts
 import { existsSync as existsSync2 } from "node:fs";
 import { readFile as readFile3 } from "node:fs/promises";
-import { join as join6 } from "node:path";
+import { join as join5 } from "node:path";
 
 // src/service/stash.ts
 import { existsSync } from "node:fs";
-import { join as join5 } from "node:path";
+import { join as join4 } from "node:path";
 
 // src/service/changes.ts
 import { randomUUID } from "node:crypto";
@@ -6469,65 +6762,339 @@ function withEndingOf(lines, { start, count }, restored) {
   });
 }
 
-// src/service/reset.ts
-import { lstat as lstat3 } from "node:fs/promises";
-import { join as join4 } from "node:path";
-
-// src/service/commit.ts
-var MAX_FILE_DIFF = 60000;
-var MAX_DIFFS = 2000000;
-async function headOid(root) {
-  const { code, stdout } = await runGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
-  return code === 0 ? stdout.toString("utf8").trim() : null;
+// src/service/stash.ts
+async function readStashes(root) {
+  const items = nulItems(await git(root, ["stash", "list", "-z", "--format=%H%n%ct%n%gs"]));
+  return items.map((item) => {
+    const [oid = "", time = "", ...message] = item.split(`
+`);
+    return { oid, time: Number(time), message: message.join(`
+`) };
+  });
 }
-function startCommit(root, request) {
-  const { jobId, message, amend, noVerify, expectedHead } = request;
-  return startJob(root, { jobId, kind: "commit" }, async () => {
-    const before = await headOid(root);
-    if (amend && before !== expectedHead)
-      throw new ServiceError("STALE", "the last commit changed since you chose to amend it");
+async function requireStash(root, oid) {
+  const index = (await readStashes(root)).findIndex((stash) => stash.oid === oid);
+  if (index < 0)
+    throw new ServiceError("STALE", "this stash is no longer in the list");
+  return `stash@{${index}}`;
+}
+async function stashedBy(root, args) {
+  const before = new Set((await readStashes(root)).map(({ oid }) => oid));
+  await gitToEnd(root, ["-c", "submodule.recurse=false", ...args]);
+  return (await readStashes(root)).find(({ oid }) => !before.has(oid))?.oid ?? null;
+}
+async function bringBack(root, oid, beforeDrop) {
+  if (!(await readStashes(root)).some((stash) => stash.oid === oid))
+    return "all";
+  const paths = ["diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", "--diff-filter=d"];
+  const written = [...nulItems(await git(root, [...paths, `${oid}^1`, oid])), ...nulItems(await git(root, [...paths, `${oid}^1`, `${oid}^2`]))];
+  if ((await untrackedAt(root, written)).length > 0)
+    return "none";
+  const { back } = await applyStash(root, oid);
+  if (back === "all") {
+    await beforeDrop?.();
+    await git(root, ["stash", "drop", "-q", await requireStash(root, oid)]);
+  }
+  return back;
+}
+async function applyStash(root, stash) {
+  const apply = async (...index) => {
+    const settings = ["-c", "submodule.recurse=false", "-c", "apply.whitespace=nowarn"];
+    const { code, stdout, stderr } = await runGit(root, [...settings, "stash", "apply", "-q", ...index, stash], undefined, 0);
+    return { isDone: code === 0, output: stderr || stdout.toString("utf8") };
+  };
+  const isSame = async (...sides) => (await runGit(root, ["diff", "--quiet", "--no-ext-diff", "--ignore-submodules=none", ...sides, "--"])).code === 0;
+  const isIndexClean = await isSame("--cached", "--ita-visible-in-index", "HEAD");
+  if (isIndexClean) {
+    const whole = await apply("--index");
+    if (whole.isDone)
+      return { back: "all", output: whole.output };
+    if (!whole.output.includes("conflicts in index"))
+      return { back: "none", output: whole.output };
+  }
+  const files = await apply();
+  if (!files.isDone)
+    return { back: "none", output: files.output };
+  const isAll = !isIndexClean && await isSame(`${stash}^1`, `${stash}^2`);
+  return { back: isAll ? "all" : "files", output: files.output };
+}
+var isUnstartedRebase = (folder) => !existsSync(join4(folder, "rebase-apply/applying")) && ["rebase-merge", "rebase-apply"].some((name) => existsSync(join4(folder, name)) && !existsSync(join4(folder, name, "head-name")));
+async function quitUnstartedRebase(root) {
+  const stashed = await stashedBy(root, ["rebase", "--quit"]);
+  if (stashed)
+    await bringBack(root, stashed);
+}
+async function sides(root, oid, isUntracked) {
+  if (!isUntracked)
+    return [`${oid}^1`, oid];
+  const { code } = await runGit(root, ["rev-parse", "--verify", "--quiet", `${oid}^3`]);
+  return code === 0 ? [await emptyTree(root), `${oid}^3`] : null;
+}
+async function readStashFiles(root, oid) {
+  await requireStash(root, oid);
+  const files = [];
+  for (const isUntracked of [false, true]) {
+    const pair = await sides(root, oid, isUntracked);
+    if (!pair)
+      continue;
+    files.push(...(await readChangedFiles(root, pair)).map((file) => ({ ...file, isUntracked })));
+  }
+  return files;
+}
+async function readStashDiff(root, request) {
+  await requireStash(root, request.oid);
+  const pair = await sides(root, request.oid, request.isUntracked);
+  if (!pair)
+    throw new ServiceError("STALE", "this stash has no untracked files");
+  return diffCommits(root, pair, request);
+}
+async function changeStash(root, request) {
+  if (request.action === "push") {
+    await refuseDuringOperation(root);
+    const { message, includeUntracked, paths } = request;
+    const before = (await readStashes(root)).length;
+    await gitToEnd(root, ["stash", "push", ...includeUntracked ? ["--include-untracked"] : [], ...message?.trim() ? ["-m", message.trim()] : [], ...paths ? FROM_INPUT : []], paths && nulList(paths.map((path) => `:(literal)${path}`)));
+    if ((await readStashes(root)).length === before)
+      throw new ServiceError("GIT_FAILED", "there was nothing to stash");
+    return;
+  }
+  const stash = await requireStash(root, request.oid);
+  if (request.action === "drop") {
+    await git(root, ["stash", "drop", "-q", stash]);
+    return;
+  }
+  await refuseDuringOperation(root);
+  const { back, output } = await applyStash(root, stash);
+  if (back === "none") {
+    if ((await readStatus(root)).conflicted.length > 0) {
+      throw new ServiceError("CONFLICTED", "the stash was applied with conflicts, and stays in the list");
+    }
+    throw new ServiceError("GIT_FAILED", "git stash failed", output);
+  }
+  if (back === "files")
+    throw new ServiceError("UNSTAGED", "the files are back, but what was staged could not be restored. The stash stays in the list");
+  if (request.action === "pop")
+    await git(root, ["stash", "drop", "-q", await requireStash(root, request.oid)]);
+}
+
+// src/service/operations.ts
+var totals = new Map;
+async function readOperation(root, status) {
+  const found = await findOperation(root, status);
+  if (!found) {
+    totals.delete(root);
+    return null;
+  }
+  const id = `${found.kind}:${found.stopped?.oid ?? ""}:${status.oid}`;
+  const known = totals.get(root);
+  const total = Math.max(known?.id === id ? known.total : 0, status.conflicted.length);
+  totals.set(root, { id, total });
+  return { id, total, ...found };
+}
+async function findOperation(root, status) {
+  const folder = await gitFolder(root);
+  const has = (name) => existsSync2(join5(folder, name));
+  const read = (name) => readText(folder, name);
+  const isEmpty = status.staged.length === 0 && status.conflicted.length === 0;
+  const here = status.branch ?? short(status.oid ?? "");
+  if (has("rebase-apply/applying")) {
+    return { kind: "am", canAbort: true, canSkip: true, canContinue: false, current: here, incoming: "the patch", message: null };
+  }
+  if (has("rebase-merge") || has("rebase-apply"))
+    return readRebase(root, folder, isEmpty, here);
+  if (has("MERGE_HEAD")) {
+    const message = withoutConflicts(await read("MERGE_MSG"));
+    const oid = (await read("MERGE_HEAD")).split(`
+`)[0] ?? "";
+    const name = /^Merge (?:remote-tracking )?(?:branch|tag|commit) '([^']+)'/.exec(message)?.[1];
+    return {
+      kind: "merge",
+      canAbort: true,
+      canSkip: false,
+      canContinue: true,
+      current: here,
+      incoming: name ? shortRef(name) : await nameOf(root, oid),
+      stopped: await commitLine(root, oid),
+      message
+    };
+  }
+  for (const [kind, name] of [["cherry-pick", "CHERRY_PICK_HEAD"], ["revert", "REVERT_HEAD"]]) {
+    if (!has(name))
+      continue;
+    const stopped = await commitLine(root, await read(name));
+    return {
+      kind,
+      canAbort: true,
+      canSkip: isEmpty,
+      canContinue: !isEmpty,
+      current: here,
+      incoming: kind === "revert" ? `before ${short(stopped.oid)}` : short(stopped.oid),
+      stopped,
+      message: withoutConflicts(await read("MERGE_MSG"))
+    };
+  }
+  const next = await read("sequencer/todo");
+  if (next) {
+    const kind = next.startsWith("revert") ? "revert" : "cherry-pick";
+    return { kind, canAbort: true, canSkip: false, canContinue: true, current: here, incoming: "the next commit", message: null };
+  }
+  if (status.conflicted.length === 0)
+    return null;
+  return { kind: "stash", canAbort: false, canSkip: false, canContinue: false, current: here, incoming: "the stash", message: null };
+}
+async function readRebase(root, folder, isEmpty, here) {
+  if (isUnstartedRebase(folder)) {
+    return { kind: "rebase", isUnstarted: true, canAbort: true, canSkip: false, canContinue: false, current: here, incoming: "another branch", message: null };
+  }
+  const isMerge = existsSync2(join5(folder, "rebase-merge"));
+  const read = (name) => readText(folder, `${isMerge ? "rebase-merge" : "rebase-apply"}/${name}`);
+  const branch = await read("head-name");
+  const oid = await readText(folder, "REBASE_HEAD");
+  const stopped = oid ? await commitLine(root, oid) : undefined;
+  const cleanup = isMerge ? await readCleanupRebase(root, folder) : null;
+  const steps = cleanup ? await readSteps(folder) : null;
+  const isRescheduled = steps?.rescheduled !== undefined;
+  const isCutOff = cleanup !== null && !isRescheduled && latestJob(root)?.status !== "running" && !existsSync2(join5(folder, "rebase-merge/stopped-sha"));
+  const failure = isRescheduled && cleanup?.failure?.step === steps?.following ? cleanup?.failure?.output : undefined;
+  const squash = !isEmpty && !isCutOff && !isRescheduled ? steps : null;
+  const step = isEmpty || isCutOff || isRescheduled ? null : await stepToCommit(folder);
+  let message = null;
+  let isMessageFixed = false;
+  if (squash?.command === "fixup" && squash.picked) {
+    message = await messageOf(root, squash.picked);
+    isMessageFixed = squash.next === "fixup";
+  } else if (step && oid) {
+    const parts = step === "amend" ? ["HEAD"] : step === "squash" ? ["HEAD", oid] : [oid];
+    message = (await Promise.all(parts.map((part) => messageOf(root, part)))).join(`
+
+`);
+  }
+  return {
+    kind: "rebase",
+    canAbort: true,
+    canSkip: !isCutOff && !isRescheduled,
+    canContinue: !isCutOff,
+    current: cleanup ? "the edited commits" : await nameOf(root, await read("onto"), branch),
+    incoming: stopped ? short(stopped.oid) : "the next commit",
+    branch: branch.startsWith("refs/heads/") ? shortRef(branch) : undefined,
+    stopped,
+    step: { at: Number(await read(isMerge ? "msgnum" : "next")), of: Number(await read(isMerge ? "end" : "last")) },
+    message,
+    ...cleanup ? { isCleanup: true } : {},
+    ...isRescheduled ? { isRescheduled: true, failure } : {},
+    ...isMessageFixed ? { isMessageFixed: true } : {}
+  };
+}
+async function stepToCommit(folder) {
+  if (!existsSync2(join5(folder, "MERGE_MSG")))
+    return null;
+  const commandOf = (line = "") => line.split(" ")[0] ?? "";
+  const last = (await readText(folder, "rebase-merge/done")).split(`
+`).at(-1);
+  const command = commandOf(last);
+  const joins = ["fixup", "f", "squash", "s"];
+  if (joins.includes(command)) {
+    const joined = (await readText(folder, "rebase-merge/current-fixups")).split(`
+`).length;
+    const next = (await readText(folder, "rebase-merge/git-rebase-todo")).split(`
+`).find((line) => line && !line.startsWith("#"));
+    if (joined > 1 || joins.includes(commandOf(next)) || / -[cC] /.test(last ?? ""))
+      return null;
+    return command.startsWith("f") ? "amend" : "squash";
+  }
+  if (existsSync2(join5(folder, "rebase-merge/amend")))
+    return null;
+  return ["pick", "p", "reword", "r", "edit", "e"].includes(command) ? "commit" : null;
+}
+var readText = (folder, name) => readFile3(join5(folder, name), "utf8").then((text) => text.trim(), () => "");
+var short = (oid) => oid.slice(0, 7);
+var shortRef = (name) => name.replace(/^refs\/(?:heads|remotes)\//, "");
+var readCommitText = async (root, format, oid) => (await git(root, ["log", "-1", "--no-show-signature", "--encoding=UTF-8", `--format=${format}`, oid])).toString("utf8").trim();
+var messageOf = (root, oid) => readCommitText(root, "%B", oid);
+async function commitLine(root, oid) {
+  return { oid, subject: await readCommitText(root, "%s", oid) };
+}
+var withoutConflicts = (message) => message.replace(/\n+(?:\S+ -+ >8 -+\n[^]*|\S+ Conflicts:\n(?:\S+\t.*\n?)*)$/, "");
+async function nameOf(root, oid, except) {
+  if (!oid)
+    return "another branch";
+  const refs = (await git(root, ["for-each-ref", `--points-at=${oid}`, "--format=%(refname)", "refs/heads", "refs/remotes"])).toString("utf8").split(`
+`);
+  const name = refs.find((ref) => ref && ref !== except && !ref.endsWith("/HEAD"));
+  return name ? shortRef(name) : short(oid);
+}
+async function refuseDuringOperation(root) {
+  const operation = await readOperation(root, await readStatus(root));
+  if (operation)
+    throw new ServiceError("BUSY", `finish or abort the ${operation.kind === "am" ? "patch series" : operation.kind} first`);
+}
+function startOperation(root, request) {
+  const { jobId, action } = request;
+  return startJob(root, { jobId, kind: action }, async () => {
+    const status = await readStatus(root);
+    const operation = await readOperation(root, status);
+    const isAllowed = { abort: operation?.canAbort, skip: operation?.canSkip, continue: operation?.canContinue }[action];
+    if (!operation || operation.kind === "stash" || !isAllowed)
+      throw new ServiceError("STALE", `there is nothing to ${action}`);
+    const { kind } = operation;
+    if (request.action !== "abort" && request.id !== operation.id) {
+      throw new ServiceError("STALE", `the ${kind} moved on since you looked. Nothing was changed`);
+    }
+    const folder = await gitFolder(root);
+    if (kind === "rebase" && operation.isUnstarted)
+      return () => quitUnstartedRebase(root).then(() => ({}));
+    const cleanup = kind === "rebase" ? await readCleanupRebase(root, folder) : null;
+    const go = (run, args) => cleanup ? runCleanup(root, run, cleanup, args) : runToStop(root, run, args);
+    if (request.action !== "continue") {
+      if (cleanup && action === "skip")
+        await keepNextSquash(root, folder, cleanup.onto);
+      return (run) => go(run, [kind, `--${action}`]);
+    }
+    if (status.conflicted.length > 0)
+      throw new ServiceError("CONFLICTED", `${status.conflicted[0]?.path} is in conflict. Resolve it first`);
+    const commit = operation.message === null ? null : await commitCommand(root, operation, request, cleanup);
+    const rescheduled = cleanup && operation.isRescheduled ? (await readSteps(folder)).rescheduled : undefined;
+    if (cleanup && rescheduled)
+      await clearRescheduled(root, cleanup, rescheduled);
+    if (cleanup && !commit)
+      await keepNextSquash(root, folder, cleanup.onto);
     return async (run) => {
-      const args = ["commit", "-F", "-", ...amend ? ["--amend"] : [], ...noVerify ? ["--no-verify"] : []];
-      const { isDone, output } = await run(args, message);
-      const after = await headOid(root);
-      if (after !== null && (isDone || after !== before))
-        return { committed: after };
-      return { error: { code: "GIT_FAILED", message: "nothing was committed", output } };
+      if (commit) {
+        const { isDone, output } = await run(commit.args, commit.message);
+        if (!isDone)
+          return { error: { code: "GIT_FAILED", message: "nothing was committed", output } };
+      }
+      const isOpen = kind === "rebase" || existsSync2(join5(folder, "sequencer/todo"));
+      return isOpen ? go(run, [kind, "--continue"]) : {};
     };
   });
 }
-async function readHead(root) {
-  const oid = await headOid(root);
-  if (oid === null)
-    return null;
-  const [message, remoteBranches] = await Promise.all([
-    git(root, ["log", "-1", "--no-show-signature", "--format=%B", oid]),
-    git(root, ["branch", "-r", "--contains", oid])
-  ]);
-  return { oid, message: message.toString("utf8").trim(), isPushed: remoteBranches.length > 0 };
+async function commitCommand(root, { kind, stopped }, request, cleanup) {
+  const { message, noVerify } = request;
+  if (!message)
+    throw new ServiceError("BAD_REQUEST", "the commit needs a message");
+  const settings = cleanup ? cleanupSettings(cleanup) : ["-c", "i18n.commitEncoding=utf-8"];
+  const own = cleanup ? ["--cleanup=whitespace", "--no-gpg-sign"] : [];
+  const args = [...settings, "commit", "-F", "-", ...own, ...noVerify ? ["--no-verify"] : []];
+  if (kind === "rebase" && stopped) {
+    const folder = await gitFolder(root);
+    const isNewCommit = await stepToCommit(folder) === "commit";
+    const isFirst = cleanup !== null && await readText(folder, "rebase-merge/squash-onto") === (await git(root, ["rev-parse", "HEAD"])).toString("utf8").trim();
+    if (isNewCommit) {
+      const [author = "", date = ""] = (await readCommitText(root, "%an <%ae>%x00%aI", stopped.oid)).split("\x00");
+      args.push("--author", author, "--date", date);
+    }
+    const isAmend = !isNewCommit && (!cleanup || await isAboveStart(root, folder, cleanup.onto));
+    if (isAmend || isFirst)
+      args.push("--amend", ...cleanup ? ["--allow-empty"] : []);
+  }
+  return { args, message };
 }
-async function readPrompt(root) {
-  const patch = await git(root, [
-    "-c",
-    "core.quotePath=false",
-    "diff",
-    "--cached",
-    "-M",
-    "--no-ext-diff",
-    "--no-textconv",
-    "--no-color",
-    "--src-prefix=a/",
-    "--dst-prefix=b/"
-  ]);
-  let room = MAX_DIFFS;
-  const files = patch.toString("utf8").split(/^(?=diff --git )/m).filter(Boolean).map((whole) => {
-    const name = whole.slice(0, whole.indexOf(`
-`)).split(" b/").at(-1) ?? "";
-    const diff = whole.slice(0, Math.min(MAX_FILE_DIFF, room));
-    room -= diff.length;
-    return { name, size: whole.length, diff };
-  });
-  return { files };
+async function runToStop(root, run, args) {
+  const { isDone, output } = await run(args);
+  if (isDone || isSettledByRerere(output) || (await runGit(root, ["ls-files", "--unmerged"])).stdout.length > 0)
+    return {};
+  return { error: { code: "GIT_FAILED", message: `git ${args[0]} failed`, output } };
 }
 
 // src/service/reset.ts
@@ -6555,7 +7122,7 @@ async function untrackedAt(root, paths) {
     const parts = path.split("/");
     for (let depth = 1;depth <= parts.length; depth += 1) {
       const prefix = parts.slice(0, depth).join("/");
-      const info = await lstat3(join4(root, prefix)).catch(() => null);
+      const info = await lstat3(join6(root, prefix)).catch(() => null);
       if (info?.isDirectory() && depth < parts.length)
         continue;
       if (info)
@@ -6646,807 +7213,6 @@ function startPick(root, request) {
       return isDone ? {} : { error: { code: "GIT_FAILED", message: `git ${action} failed`, output } };
     };
   });
-}
-
-// src/service/stash.ts
-async function readStashes(root) {
-  const items = nulItems(await git(root, ["stash", "list", "-z", "--format=%H%n%ct%n%gs"]));
-  return items.map((item) => {
-    const [oid = "", time = "", ...message] = item.split(`
-`);
-    return { oid, time: Number(time), message: message.join(`
-`) };
-  });
-}
-async function requireStash(root, oid) {
-  const index = (await readStashes(root)).findIndex((stash) => stash.oid === oid);
-  if (index < 0)
-    throw new ServiceError("STALE", "this stash is no longer in the list");
-  return `stash@{${index}}`;
-}
-async function stashedBy(root, args) {
-  const before = new Set((await readStashes(root)).map(({ oid }) => oid));
-  await gitToEnd(root, ["-c", "submodule.recurse=false", ...args]);
-  return (await readStashes(root)).find(({ oid }) => !before.has(oid))?.oid ?? null;
-}
-async function bringBack(root, oid, beforeDrop) {
-  if (!(await readStashes(root)).some((stash) => stash.oid === oid))
-    return "all";
-  const paths = ["diff", "--name-only", "--no-renames", "--no-ext-diff", "-z", "--diff-filter=d"];
-  const written = [...nulItems(await git(root, [...paths, `${oid}^1`, oid])), ...nulItems(await git(root, [...paths, `${oid}^1`, `${oid}^2`]))];
-  if ((await untrackedAt(root, written)).length > 0)
-    return "none";
-  const { back } = await applyStash(root, oid);
-  if (back === "all") {
-    await beforeDrop?.();
-    await git(root, ["stash", "drop", "-q", await requireStash(root, oid)]);
-  }
-  return back;
-}
-async function applyStash(root, stash) {
-  const apply = async (...index) => {
-    const settings = ["-c", "submodule.recurse=false", "-c", "apply.whitespace=nowarn"];
-    const { code, stdout, stderr } = await runGit(root, [...settings, "stash", "apply", "-q", ...index, stash], undefined, 0);
-    return { isDone: code === 0, output: stderr || stdout.toString("utf8") };
-  };
-  const isSame = async (...sides) => (await runGit(root, ["diff", "--quiet", "--no-ext-diff", "--ignore-submodules=none", ...sides, "--"])).code === 0;
-  const isIndexClean = await isSame("--cached", "--ita-visible-in-index", "HEAD");
-  if (isIndexClean) {
-    const whole = await apply("--index");
-    if (whole.isDone)
-      return { back: "all", output: whole.output };
-    if (!whole.output.includes("conflicts in index"))
-      return { back: "none", output: whole.output };
-  }
-  const files = await apply();
-  if (!files.isDone)
-    return { back: "none", output: files.output };
-  const isAll = !isIndexClean && await isSame(`${stash}^1`, `${stash}^2`);
-  return { back: isAll ? "all" : "files", output: files.output };
-}
-var isUnstartedRebase = (folder) => !existsSync(join5(folder, "rebase-apply/applying")) && ["rebase-merge", "rebase-apply"].some((name) => existsSync(join5(folder, name)) && !existsSync(join5(folder, name, "head-name")));
-async function quitUnstartedRebase(root) {
-  const stashed = await stashedBy(root, ["rebase", "--quit"]);
-  if (stashed)
-    await bringBack(root, stashed);
-}
-async function sides(root, oid, isUntracked) {
-  if (!isUntracked)
-    return [`${oid}^1`, oid];
-  const { code } = await runGit(root, ["rev-parse", "--verify", "--quiet", `${oid}^3`]);
-  return code === 0 ? [await emptyTree(root), `${oid}^3`] : null;
-}
-async function readStashFiles(root, oid) {
-  await requireStash(root, oid);
-  const files = [];
-  for (const isUntracked of [false, true]) {
-    const pair = await sides(root, oid, isUntracked);
-    if (!pair)
-      continue;
-    files.push(...(await readChangedFiles(root, pair)).map((file) => ({ ...file, isUntracked })));
-  }
-  return files;
-}
-async function readStashDiff(root, request) {
-  await requireStash(root, request.oid);
-  const pair = await sides(root, request.oid, request.isUntracked);
-  if (!pair)
-    throw new ServiceError("STALE", "this stash has no untracked files");
-  return diffCommits(root, pair, request);
-}
-async function changeStash(root, request) {
-  if (request.action === "push") {
-    await refuseDuringOperation(root);
-    const { message, includeUntracked, paths } = request;
-    const before = (await readStashes(root)).length;
-    await gitToEnd(root, ["stash", "push", ...includeUntracked ? ["--include-untracked"] : [], ...message?.trim() ? ["-m", message.trim()] : [], ...paths ? FROM_INPUT : []], paths && nulList(paths.map((path) => `:(literal)${path}`)));
-    if ((await readStashes(root)).length === before)
-      throw new ServiceError("GIT_FAILED", "there was nothing to stash");
-    return;
-  }
-  const stash = await requireStash(root, request.oid);
-  if (request.action === "drop") {
-    await git(root, ["stash", "drop", "-q", stash]);
-    return;
-  }
-  await refuseDuringOperation(root);
-  const { back, output } = await applyStash(root, stash);
-  if (back === "none") {
-    if ((await readStatus(root)).conflicted.length > 0) {
-      throw new ServiceError("CONFLICTED", "the stash was applied with conflicts, and stays in the list");
-    }
-    throw new ServiceError("GIT_FAILED", "git stash failed", output);
-  }
-  if (back === "files")
-    throw new ServiceError("UNSTAGED", "the files are back, but what was staged could not be restored. The stash stays in the list");
-  if (request.action === "pop")
-    await git(root, ["stash", "drop", "-q", await requireStash(root, request.oid)]);
-}
-
-// src/service/operations.ts
-var totals = new Map;
-async function readOperation(root, status) {
-  const found = await findOperation(root, status);
-  if (!found) {
-    totals.delete(root);
-    return null;
-  }
-  const id = `${found.kind}:${found.stopped?.oid ?? ""}:${status.oid}`;
-  const known = totals.get(root);
-  const total = Math.max(known?.id === id ? known.total : 0, status.conflicted.length);
-  totals.set(root, { id, total });
-  return { id, total, ...found };
-}
-async function findOperation(root, status) {
-  const folder = await gitFolder(root);
-  const has = (name) => existsSync2(join6(folder, name));
-  const read = (name) => readText(folder, name);
-  const isEmpty = status.staged.length === 0 && status.conflicted.length === 0;
-  const here = status.branch ?? short(status.oid ?? "");
-  if (has("rebase-apply/applying")) {
-    return { kind: "am", canAbort: true, canSkip: true, canContinue: false, current: here, incoming: "the patch", message: null };
-  }
-  if (has("rebase-merge") || has("rebase-apply"))
-    return readRebase(root, folder, isEmpty, here);
-  if (has("MERGE_HEAD")) {
-    const message = withoutConflicts(await read("MERGE_MSG"));
-    const oid = (await read("MERGE_HEAD")).split(`
-`)[0] ?? "";
-    const name = /^Merge (?:remote-tracking )?(?:branch|tag|commit) '([^']+)'/.exec(message)?.[1];
-    return {
-      kind: "merge",
-      canAbort: true,
-      canSkip: false,
-      canContinue: true,
-      current: here,
-      incoming: name ? shortRef(name) : await nameOf(root, oid),
-      stopped: await commitLine(root, oid),
-      message
-    };
-  }
-  for (const [kind, name] of [["cherry-pick", "CHERRY_PICK_HEAD"], ["revert", "REVERT_HEAD"]]) {
-    if (!has(name))
-      continue;
-    const stopped = await commitLine(root, await read(name));
-    return {
-      kind,
-      canAbort: true,
-      canSkip: isEmpty,
-      canContinue: !isEmpty,
-      current: here,
-      incoming: kind === "revert" ? `before ${short(stopped.oid)}` : short(stopped.oid),
-      stopped,
-      message: withoutConflicts(await read("MERGE_MSG"))
-    };
-  }
-  const next = await read("sequencer/todo");
-  if (next) {
-    const kind = next.startsWith("revert") ? "revert" : "cherry-pick";
-    return { kind, canAbort: true, canSkip: false, canContinue: true, current: here, incoming: "the next commit", message: null };
-  }
-  if (status.conflicted.length === 0)
-    return null;
-  return { kind: "stash", canAbort: false, canSkip: false, canContinue: false, current: here, incoming: "the stash", message: null };
-}
-async function readRebase(root, folder, isEmpty, here) {
-  if (isUnstartedRebase(folder)) {
-    return { kind: "rebase", isUnstarted: true, canAbort: true, canSkip: false, canContinue: false, current: here, incoming: "another branch", message: null };
-  }
-  const isMerge = existsSync2(join6(folder, "rebase-merge"));
-  const read = (name) => readText(folder, `${isMerge ? "rebase-merge" : "rebase-apply"}/${name}`);
-  const branch = await read("head-name");
-  const oid = await readText(folder, "REBASE_HEAD");
-  const stopped = oid ? await commitLine(root, oid) : undefined;
-  const cleanup = isMerge ? await readCleanupRebase(root, folder) : null;
-  const steps = cleanup ? await readSteps(folder) : null;
-  const isRescheduled = steps?.rescheduled !== undefined;
-  const isCutOff = cleanup !== null && !isRescheduled && latestJob(root)?.status !== "running" && !existsSync2(join6(folder, "rebase-merge/stopped-sha"));
-  const failure = isRescheduled && cleanup?.failure?.step === steps?.following ? cleanup?.failure?.output : undefined;
-  const squash = !isEmpty && !isCutOff && !isRescheduled ? steps : null;
-  const step = isEmpty || isCutOff || isRescheduled ? null : await stepToCommit(folder);
-  let message = null;
-  let isMessageFixed = false;
-  if (squash?.command === "fixup" && squash.picked) {
-    message = await messageOf(root, squash.picked);
-    isMessageFixed = squash.next === "fixup";
-  } else if (step && oid) {
-    const parts = step === "amend" ? ["HEAD"] : step === "squash" ? ["HEAD", oid] : [oid];
-    message = (await Promise.all(parts.map((part) => messageOf(root, part)))).join(`
-
-`);
-  }
-  return {
-    kind: "rebase",
-    canAbort: true,
-    canSkip: !isCutOff && !isRescheduled,
-    canContinue: !isCutOff,
-    current: cleanup ? "the edited commits" : await nameOf(root, await read("onto"), branch),
-    incoming: stopped ? short(stopped.oid) : "the next commit",
-    branch: branch.startsWith("refs/heads/") ? shortRef(branch) : undefined,
-    stopped,
-    step: { at: Number(await read(isMerge ? "msgnum" : "next")), of: Number(await read(isMerge ? "end" : "last")) },
-    message,
-    ...cleanup ? { isCleanup: true } : {},
-    ...isRescheduled ? { isRescheduled: true, failure } : {},
-    ...isMessageFixed ? { isMessageFixed: true } : {}
-  };
-}
-async function stepToCommit(folder) {
-  if (!existsSync2(join6(folder, "MERGE_MSG")))
-    return null;
-  const commandOf = (line = "") => line.split(" ")[0] ?? "";
-  const last = (await readText(folder, "rebase-merge/done")).split(`
-`).at(-1);
-  const command = commandOf(last);
-  const joins = ["fixup", "f", "squash", "s"];
-  if (joins.includes(command)) {
-    const joined = (await readText(folder, "rebase-merge/current-fixups")).split(`
-`).length;
-    const next = (await readText(folder, "rebase-merge/git-rebase-todo")).split(`
-`).find((line) => line && !line.startsWith("#"));
-    if (joined > 1 || joins.includes(commandOf(next)) || / -[cC] /.test(last ?? ""))
-      return null;
-    return command.startsWith("f") ? "amend" : "squash";
-  }
-  if (existsSync2(join6(folder, "rebase-merge/amend")))
-    return null;
-  return ["pick", "p", "reword", "r", "edit", "e"].includes(command) ? "commit" : null;
-}
-var readText = (folder, name) => readFile3(join6(folder, name), "utf8").then((text) => text.trim(), () => "");
-var short = (oid) => oid.slice(0, 7);
-var shortRef = (name) => name.replace(/^refs\/(?:heads|remotes)\//, "");
-var readCommitText = async (root, format, oid) => (await git(root, ["log", "-1", "--no-show-signature", "--encoding=UTF-8", `--format=${format}`, oid])).toString("utf8").trim();
-var messageOf = (root, oid) => readCommitText(root, "%B", oid);
-async function commitLine(root, oid) {
-  return { oid, subject: await readCommitText(root, "%s", oid) };
-}
-var withoutConflicts = (message) => message.replace(/\n+(?:\S+ -+ >8 -+\n[^]*|\S+ Conflicts:\n(?:\S+\t.*\n?)*)$/, "");
-async function nameOf(root, oid, except) {
-  if (!oid)
-    return "another branch";
-  const refs = (await git(root, ["for-each-ref", `--points-at=${oid}`, "--format=%(refname)", "refs/heads", "refs/remotes"])).toString("utf8").split(`
-`);
-  const name = refs.find((ref) => ref && ref !== except && !ref.endsWith("/HEAD"));
-  return name ? shortRef(name) : short(oid);
-}
-async function refuseDuringOperation(root) {
-  const operation = await readOperation(root, await readStatus(root));
-  if (operation)
-    throw new ServiceError("BUSY", `finish or abort the ${operation.kind === "am" ? "patch series" : operation.kind} first`);
-}
-function startOperation(root, request) {
-  const { jobId, action } = request;
-  return startJob(root, { jobId, kind: action }, async () => {
-    const status = await readStatus(root);
-    const operation = await readOperation(root, status);
-    const isAllowed = { abort: operation?.canAbort, skip: operation?.canSkip, continue: operation?.canContinue }[action];
-    if (!operation || operation.kind === "stash" || !isAllowed)
-      throw new ServiceError("STALE", `there is nothing to ${action}`);
-    const { kind } = operation;
-    if (request.action !== "abort" && request.id !== operation.id) {
-      throw new ServiceError("STALE", `the ${kind} moved on since you looked. Nothing was changed`);
-    }
-    const folder = await gitFolder(root);
-    if (kind === "rebase" && operation.isUnstarted)
-      return () => quitUnstartedRebase(root).then(() => ({}));
-    const cleanup = kind === "rebase" ? await readCleanupRebase(root, folder) : null;
-    const go = (run, args) => cleanup ? runCleanup(root, run, cleanup, args) : runToStop(root, run, args);
-    if (request.action !== "continue") {
-      if (cleanup && action === "skip")
-        await keepNextSquash(root, folder, cleanup.onto);
-      return (run) => go(run, [kind, `--${action}`]);
-    }
-    if (status.conflicted.length > 0)
-      throw new ServiceError("CONFLICTED", `${status.conflicted[0]?.path} is in conflict. Resolve it first`);
-    const commit = operation.message === null ? null : await commitCommand(root, operation, request, cleanup);
-    const rescheduled = cleanup && operation.isRescheduled ? (await readSteps(folder)).rescheduled : undefined;
-    if (cleanup && rescheduled)
-      await clearRescheduled(root, cleanup, rescheduled);
-    if (cleanup && !commit)
-      await keepNextSquash(root, folder, cleanup.onto);
-    return async (run) => {
-      if (commit) {
-        const { isDone, output } = await run(commit.args, commit.message);
-        if (!isDone)
-          return { error: { code: "GIT_FAILED", message: "nothing was committed", output } };
-      }
-      const isOpen = kind === "rebase" || existsSync2(join6(folder, "sequencer/todo"));
-      return isOpen ? go(run, [kind, "--continue"]) : {};
-    };
-  });
-}
-async function commitCommand(root, { kind, stopped }, request, cleanup) {
-  const { message, noVerify } = request;
-  if (!message)
-    throw new ServiceError("BAD_REQUEST", "the commit needs a message");
-  const settings = cleanup ? cleanupSettings(cleanup) : ["-c", "i18n.commitEncoding=utf-8"];
-  const own = cleanup ? ["--cleanup=whitespace", "--no-gpg-sign"] : [];
-  const args = [...settings, "commit", "-F", "-", ...own, ...noVerify ? ["--no-verify"] : []];
-  if (kind === "rebase" && stopped) {
-    const folder = await gitFolder(root);
-    const isNewCommit = await stepToCommit(folder) === "commit";
-    const isFirst = cleanup !== null && await readText(folder, "rebase-merge/squash-onto") === (await git(root, ["rev-parse", "HEAD"])).toString("utf8").trim();
-    if (isNewCommit) {
-      const [author = "", date = ""] = (await readCommitText(root, "%an <%ae>%x00%aI", stopped.oid)).split("\x00");
-      args.push("--author", author, "--date", date);
-    }
-    const isAmend = !isNewCommit && (!cleanup || await isAboveStart(root, folder, cleanup.onto));
-    if (isAmend || isFirst)
-      args.push("--amend", ...cleanup ? ["--allow-empty"] : []);
-  }
-  return { args, message };
-}
-async function runToStop(root, run, args) {
-  const { isDone, output } = await run(args);
-  if (isDone || isSettledByRerere(output) || (await runGit(root, ["ls-files", "--unmerged"])).stdout.length > 0)
-    return {};
-  return { error: { code: "GIT_FAILED", message: `git ${args[0]} failed`, output } };
-}
-
-// src/service/sync.ts
-import { spawn as spawn3 } from "node:child_process";
-var MAX_PREVIEW = 100;
-async function requireBranchName(root, name) {
-  const { code } = await runGit(root, ["check-ref-format", `refs/heads/${name}`]);
-  if (code !== 0 || name.startsWith("-") || name === "HEAD")
-    throw new ServiceError("BAD_REQUEST", `${name} is not a valid branch name`);
-  return name;
-}
-async function readRemotes(root) {
-  return (await git(root, ["remote"])).toString("utf8").split(`
-`).filter(Boolean);
-}
-async function requireRemote(root, name) {
-  if (!(await readRemotes(root)).includes(name))
-    throw new ServiceError("BAD_REQUEST", `there is no remote named ${name}`);
-  return name;
-}
-async function requireCheckedOut(root, branch) {
-  if ((await readStatus(root)).branch !== branch)
-    throw new ServiceError("STALE", `${branch} is no longer checked out`);
-}
-function startSync(root, request) {
-  return startJob(root, { jobId: request.jobId, kind: request.action }, async () => {
-    if (!["fetch", "unshallow", "delete-remote"].includes(request.action))
-      await refuseDuringOperation(root);
-    const args = await commandFor(root, request);
-    return async (run) => {
-      await stopAutoFetch();
-      const { isDone, stdout, output } = await run(args);
-      if (!isDone)
-        return { error: failureOf(request.action, stdout, output) };
-      resumeAutoFetch(root);
-      return request.action === "preview" ? { result: await readReplaced(root, request.branch) } : {};
-    };
-  });
-}
-async function commandFor(root, request) {
-  if (request.action === "fetch")
-    return ["fetch", "--all"];
-  if (request.action === "unshallow")
-    return ["fetch", "--unshallow"];
-  if (request.action === "pull" || request.action === "pull-rebase") {
-    await requireCheckedOut(root, request.branch);
-    if (request.action === "pull-rebase")
-      return ["pull", "--rebase"];
-    return ["pull", "--no-edit", ...await hasPullSettings(root, request.branch) ? [] : ["--no-rebase"]];
-  }
-  const remote = await requireRemote(root, request.remote);
-  if (request.action === "publish")
-    return ["push", "--porcelain", "-u", remote, await localBranch(root, request.branch)];
-  const target = `refs/heads/${await requireBranchName(root, request.target)}`;
-  if (request.action === "preview") {
-    await localBranch(root, request.branch);
-    return ["fetch", remote, target];
-  }
-  const lease = "remoteOid" in request ? [`--force-with-lease=${target}:${request.remoteOid}`] : [];
-  if (request.action === "delete-remote")
-    return ["push", "--porcelain", ...lease, remote, `:${target}`];
-  if (request.action === "force")
-    return ["push", "--porcelain", ...lease, remote, `${request.oid}:${target}`];
-  if (request.target !== request.branch && !request.confirmed) {
-    throw new ServiceError("NEEDS_CONFIRM", `${request.branch} would be pushed to ${remote}/${request.target}`);
-  }
-  return ["push", "--porcelain", remote, `${await localBranch(root, request.branch)}:${target}`];
-}
-async function localBranch(root, name) {
-  return `refs/heads/${await requireBranchName(root, name)}`;
-}
-async function hasPullSettings(root, branch) {
-  for (const name of ["pull.rebase", "pull.ff", `branch.${branch}.rebase`]) {
-    if ((await runGit(root, ["config", "--get", name])).code === 0)
-      return true;
-  }
-  return false;
-}
-function failureOf(action, stdout, output) {
-  const message = `git ${["fetch", "unshallow", "preview"].includes(action) ? "fetch" : action.startsWith("pull") ? "pull" : "push"} failed`;
-  if (AUTH_FAILED.test(output))
-    return { code: "AUTH", message, output };
-  if (/^!\t.*\t\[rejected\]/m.test(stdout))
-    return { code: "REJECTED", message, output };
-  return { code: "GIT_FAILED", message, output };
-}
-async function readReplaced(root, branch) {
-  const remoteOid = (await git(root, ["rev-parse", "--verify", "FETCH_HEAD"])).toString("utf8").trim();
-  const oid = (await git(root, ["rev-parse", "--verify", `refs/heads/${branch}`])).toString("utf8").trim();
-  const [log, total] = await Promise.all([
-    git(root, ["log", `--max-count=${MAX_PREVIEW}`, "--no-show-signature", "--format=%H%x00%s%x00%an%x00%ct", `${oid}..${remoteOid}`]),
-    git(root, ["rev-list", "--count", `${oid}..${remoteOid}`])
-  ]);
-  const commits = log.toString("utf8").split(`
-`).filter(Boolean).map((line) => {
-    const [commit = "", subject = "", author = "", time = ""] = line.split("\x00");
-    return { oid: commit, subject, author, time: Number(time) };
-  });
-  return { oid, remoteOid, commits, total: Number(total.toString("utf8")) };
-}
-async function addRemote(root, { name, url }) {
-  await requireBranchName(root, name);
-  if (url.startsWith("-"))
-    throw new ServiceError("BAD_REQUEST", `${url} is not a repository address`);
-  await git(root, ["remote", "add", name, url]);
-}
-async function readWebUrl(root, remote) {
-  await requireRemote(root, remote);
-  const address = (await git(root, ["remote", "get-url", remote])).toString("utf8").trim();
-  const unsupported = new ServiceError("UNSUPPORTED", `${remote} has no web page`);
-  const withoutSuffix = (path) => path.replace(/^\/+/, "").replace(/\/$/, "").replace(/\.git$/, "");
-  if (/^https?:\/\//i.test(address)) {
-    const { protocol, host, pathname } = new URL(address);
-    return { url: `${protocol}//${host}/${withoutSuffix(pathname)}` };
-  }
-  const match = /^ssh:\/\/(?:[^@/]+@)?([\w.-]+)(?::\d+)?\/(.+)$/i.exec(address) ?? /^(?:[^@/:]+@)?([\w.-]{2,}):(?!\/\/)(.+)$/.exec(address);
-  const [, alias = "", path = ""] = match ?? [];
-  if (!match || alias.startsWith("-"))
-    throw unsupported;
-  const host = (await sshHost(alias)).replace(/^(?:alt)?ssh\./, "");
-  return { url: `https://${host}/${withoutSuffix(path)}` };
-}
-function sshHost(alias) {
-  return new Promise((resolve) => {
-    const child = spawn3("ssh", ["-G", alias], { env: gitEnv(), stdio: ["ignore", "pipe", "ignore"], timeout: 5000, windowsHide: true });
-    let output = "";
-    child.stdout.on("data", (chunk) => output += chunk.toString("utf8"));
-    child.on("error", () => resolve(alias));
-    child.on("close", () => resolve(/^hostname (\S+)$/m.exec(output)?.[1] ?? alias));
-  });
-}
-
-// src/service/branches.ts
-async function readBranches(root) {
-  const [heads, remotes, names] = await Promise.all([
-    git(root, [
-      "for-each-ref",
-      "--sort=-committerdate",
-      "--format=%(refname:lstrip=2)%00%(objectname)%00%(committerdate:unix)%00%(upstream:short)%00%(worktreepath)",
-      "refs/heads"
-    ]),
-    git(root, [
-      "for-each-ref",
-      "--sort=-committerdate",
-      "--format=%(refname:lstrip=2)%00%(objectname)%00%(committerdate:unix)%00%(symref)",
-      "refs/remotes"
-    ]),
-    git(root, ["remote"])
-  ]);
-  const lines = (output) => output.toString("utf8").split(`
-`).filter(Boolean);
-  const known = lines(names).sort((a, b) => b.length - a.length);
-  return {
-    local: lines(heads).map((line) => {
-      const [name = "", oid = "", time = "", upstream, worktree] = line.split("\x00");
-      return { name, oid, time: Number(time), upstream: upstream || undefined, worktree: worktree || undefined };
-    }),
-    remote: lines(remotes).flatMap((line) => {
-      const [full = "", oid = "", time = "", symref] = line.split("\x00");
-      const remote = known.find((candidate) => full.startsWith(`${candidate}/`));
-      return symref || !remote ? [] : [{ name: full.slice(remote.length + 1), oid, time: Number(time), remote }];
-    })
-  };
-}
-async function changeBranch(root, request) {
-  if (request.action === "detach") {
-    await refuseDuringOperation(root);
-    const args = ["--detach", request.oid];
-    if (request.stash)
-      await stashAndSwitch(root, request.oid.slice(0, 7), args);
-    else
-      await switchTo(root, args);
-    return;
-  }
-  const name = await requireBranchName(root, request.name);
-  if (request.action === "rename") {
-    await git(root, ["branch", "-m", name, await requireBranchName(root, request.to)]);
-  } else if (request.action === "delete") {
-    await deleteBranch(root, name, request.confirmed ?? false);
-  } else {
-    await refuseDuringOperation(root);
-    if (request.action === "create") {
-      await switchTo(root, ["-c", name, "--no-track", ...request.from ? [await commitOf(root, request.from)] : []]);
-      return;
-    }
-    const args = request.remote ? ["-c", name, "--track", `refs/remotes/${await requireRemote(root, request.remote)}/${name}`] : ["--no-guess", name];
-    if (request.stash)
-      await stashAndSwitch(root, name, args);
-    else
-      await switchTo(root, args);
-  }
-}
-async function stashAndSwitch(root, name, args) {
-  const newest = async () => (await runGit(root, ["rev-parse", "--verify", "--quiet", "refs/stash"])).stdout.toString("utf8").trim();
-  const before = await newest();
-  await gitToEnd(root, ["stash", "push", "--include-untracked", "-m", `Before switching to ${name}`]);
-  const stashed = await newest();
-  try {
-    await switchTo(root, args);
-  } catch (error) {
-    if (stashed === before)
-      throw error;
-    if (await bringBack(root, stashed) !== "all")
-      throw new ServiceError("GIT_FAILED", `could not switch to ${name}. Your changes are in the stash list`);
-    throw error;
-  }
-}
-async function commitOf(root, ref) {
-  const { code, stdout } = await runGit(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
-  const oid = stdout.toString("utf8").trim().split(`
-`).at(-1);
-  if (code !== 0 || !oid)
-    throw new ServiceError("BAD_REQUEST", `${ref} is not a commit`);
-  return oid;
-}
-async function switchTo(root, args) {
-  try {
-    await gitToEnd(root, ["switch", "--no-overwrite-ignore", ...args]);
-  } catch (error) {
-    if (error instanceof ServiceError && error.output?.includes("would be overwritten by checkout")) {
-      const files = error.output.split(`
-`).filter((line) => line.startsWith("\t")).map((line) => line.trim());
-      const { staged, unstaged } = await readStatus(root);
-      const changed = new Set([...staged, ...unstaged].map(({ path }) => path));
-      const ignored = files.filter((file) => !changed.has(file));
-      if (ignored.length > 0) {
-        throw new ServiceError("GIT_FAILED", `Git ignores these files and would replace them: ${ignored.join(", ")}. Move them away first`);
-      }
-      throw new ServiceError("WOULD_OVERWRITE", "uncommitted changes are in the way", files.join(`
-`));
-    }
-    throw error;
-  }
-}
-async function deleteBranch(root, name, isConfirmed) {
-  if (!isConfirmed) {
-    const ref = `refs/heads/${name}`;
-    const output = await git(root, ["rev-list", "--count", ref, "--not", `--exclude=${ref}`, "--all"]);
-    const count = Number(output.toString("utf8"));
-    if (count > 0)
-      throw new ServiceError("NOT_MERGED", `${name} has commits that exist nowhere else`, String(count));
-  }
-  await git(root, ["branch", "-D", name]);
-}
-
-// src/service/history.ts
-var PAGE = 100;
-var FILES_PAGE = 200;
-var MAX_AUTHORS = 200;
-var MAX_TIPS = 1000;
-var LOG = ["log", "-z", "--decorate=full", "--no-show-signature", "--encoding=UTF-8"];
-var lines = (output) => output.toString("utf8").split(`
-`).filter(Boolean);
-async function readTips(root, scope) {
-  if (scope !== "all") {
-    const ref = scope === "head" ? "HEAD" : scope.ref;
-    const { code } = await runGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
-    return { tips: scope === "head" && code !== 0 ? [] : [await commitOf(root, ref)], isCapped: false };
-  }
-  const branches = await git(root, ["for-each-ref", "--sort=-committerdate", "--format=%(objectname)", "refs/heads", "refs/remotes"]);
-  const { code, stdout } = await runGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
-  const tips = [...new Set([...code === 0 ? lines(stdout) : [], ...lines(branches)])];
-  return { tips: tips.slice(0, MAX_TIPS), isCapped: tips.length > MAX_TIPS };
-}
-async function hasFile(root, rev, path) {
-  const entry = (await git(root, ["ls-tree", "-z", rev, "--", path])).toString("utf8");
-  return entry !== "" && entry.split(" ")[1] !== "tree";
-}
-async function renamedSince(root, from, to, path) {
-  const args = ["log", "-z", "--reverse", "--topo-order", "--no-show-signature", "-M", "--diff-filter=RD", "--name-status", "--format=", `${from}..${to}`];
-  let name = path;
-  let code = "";
-  let old;
-  let isDeleted = false;
-  for await (const item of gitRecords(root, args, "")) {
-    if (!code)
-      code = item.trimStart().charAt(0);
-    else if (code === "R" && old === undefined)
-      old = item;
-    else {
-      if (code === "D")
-        isDeleted ||= item === name;
-      else if (!isDeleted && old === name)
-        name = item;
-      code = "";
-      old = undefined;
-    }
-  }
-  return name;
-}
-async function stagedFrom(root, path) {
-  const output = await git(root, ["diff", "--cached", "-M", "--diff-filter=R", "--name-status", "-z", "HEAD"]);
-  const items = output.toString("utf8").split("\x00");
-  for (let index = 0;index + 2 < items.length; index += 3)
-    if (items[index + 2] === path)
-      return items[index + 1];
-}
-async function readFileStart(root, { path, origPath, from }) {
-  const { code, stdout } = await runGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
-  if (code !== 0)
-    return { tip: null, path };
-  const head = stdout.toString("utf8").trim();
-  const start = from ?? head;
-  const renamedFrom = async () => start === head ? await stagedFrom(root, path) : undefined;
-  const name = await hasFile(root, start, path) ? path : await renamedFrom() ?? origPath ?? path;
-  if (start !== head) {
-    const isBehind = (await runGit(root, ["merge-base", "--is-ancestor", start, head])).code === 0;
-    if (isBehind)
-      return { tip: head, path: await renamedSince(root, start, head, name) };
-    if (!await hasFile(root, head, name))
-      return { tip: start, path: name };
-  }
-  return { tip: head, path: name };
-}
-async function readLog(root, request) {
-  const start = request.file && !request.tips ? await readFileStart(root, request.file) : undefined;
-  const path = start?.path ?? request.file?.path;
-  const { tips, isCapped } = request.tips ? { tips: request.tips, isCapped: false } : start ? { tips: start.tip ? [start.tip] : [], isCapped: false } : await readTips(root, request.scope);
-  const named = path === undefined ? {} : { path };
-  if (tips.length === 0)
-    return { tips, commits: [], total: 0, isDone: true, isShallow: false, isCapped, ...named };
-  const isFiltered = Boolean(path !== undefined || request.query?.trim() || request.author || request.since);
-  const [{ commits, isDone }, unpushed, total, shallow] = await Promise.all([
-    readPage(root, tips, request, path),
-    readUnpushed(root, tips),
-    request.tips || isFiltered ? undefined : git(root, ["rev-list", "--count", "--stdin"], tips.join(`
-`)),
-    git(root, ["rev-parse", "--is-shallow-repository"])
-  ]);
-  return {
-    tips,
-    commits: commits.map((commit) => ({ ...commit, isPushed: unpushed !== "all" && !unpushed.has(commit.oid) })),
-    total: total && Number(total.toString("utf8")),
-    isDone,
-    isShallow: shallow.toString("utf8").trim() === "true",
-    isCapped,
-    ...named
-  };
-}
-async function* logRecords(root, args, tips, path) {
-  if (path === undefined) {
-    for await (const record of gitRecords(root, args, tips.join(`
-`)))
-      yield { record };
-    return;
-  }
-  const followed = [...args, "--follow", "--name-status", "-M", "--root", "--", path];
-  let commit;
-  let code = "";
-  let names = [];
-  for await (const item of gitRecords(root, followed, tips.join(`
-`))) {
-    if (!code) {
-      if (item.startsWith("\x01")) {
-        if (commit?.file)
-          yield commit;
-        commit = { record: item.slice(1) };
-      } else
-        code = item.trimStart().charAt(0);
-      continue;
-    }
-    names.push(item);
-    if (names.length < (code === "R" || code === "C" ? 2 : 1))
-      continue;
-    const [first = "", second] = names;
-    const name = second ?? first;
-    if (commit && !name.startsWith(`${path}/`)) {
-      commit.file = {
-        path: name,
-        ...code === "R" ? { origPath: first } : {},
-        status: code === "M" || code === "D" || code === "R" || code === "T" ? code : "A",
-        additions: null,
-        deletions: null
-      };
-    }
-    code = "";
-    names = [];
-  }
-  if (commit?.file)
-    yield commit;
-}
-async function readPage(root, tips, { query, author, since, skip }, path) {
-  const wanted = query?.trim().toLowerCase() ?? "";
-  const commits = [];
-  let skipped = 0;
-  const format = `--format=${path === undefined ? "" : "%x01"}%H%n%P%n%aN%n%ct%n%D%n%s%n%B`;
-  const args = [...LOG, "--stdin", "--date-order", ...since ? [`--since=${since}`] : [], format];
-  for await (const { record, file } of logRecords(root, args, tips, path)) {
-    const [oid = "", parents = "", name = "", time = "", refs = "", subject = "", ...message] = record.split(`
-`);
-    if (author && name !== author)
-      continue;
-    if (wanted && !oid.startsWith(wanted) && !name.toLowerCase().includes(wanted) && !message.join(`
-`).toLowerCase().includes(wanted))
-      continue;
-    if (skipped < skip) {
-      skipped += 1;
-      continue;
-    }
-    if (commits.length === PAGE)
-      return { commits, isDone: false };
-    commits.push({ oid, parents: parents.split(" ").filter(Boolean), author: name, time: Number(time), refs: parseRefs(refs), subject, ...file ? { file } : {} });
-  }
-  return { commits, isDone: true };
-}
-async function readUnpushed(root, tips) {
-  if ((await git(root, ["for-each-ref", "--count=1", "refs/remotes"])).length === 0)
-    return "all";
-  return new Set(lines(await git(root, ["rev-list", "--stdin", "--not", "--remotes"], tips.join(`
-`))));
-}
-function parseRefs(text) {
-  return text.split(", ").flatMap((entry) => {
-    if (entry === "HEAD")
-      return [{ kind: "head", name: "HEAD" }];
-    const [, prefix, kind, name = ""] = /^(HEAD -> |tag: )?refs\/(heads|remotes|tags)\/(.+)$/.exec(entry) ?? [];
-    if (kind === "heads")
-      return [{ kind: prefix ? "head" : "branch", name }];
-    if (kind === "tags")
-      return [{ kind: "tag", name }];
-    return kind === "remotes" && !name.endsWith("/HEAD") ? [{ kind: "remote", name }] : [];
-  });
-}
-async function readAuthors(root, { tips }) {
-  const counts = new Map;
-  for await (const name of gitRecords(root, [...LOG, "--stdin", "--format=%aN"], tips.join(`
-`))) {
-    counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  return [...counts].sort(([, a], [, b]) => b - a).slice(0, MAX_AUTHORS).map(([name]) => name);
-}
-async function readParents(root, oid) {
-  const output = await git(root, ["log", "-1", "--no-show-signature", "--format=%P", oid]);
-  return output.toString("utf8").trim().split(" ").filter(Boolean);
-}
-async function sidesOf(root, oid, parents, wanted) {
-  if (wanted && !parents.includes(wanted))
-    throw new ServiceError("BAD_REQUEST", `${wanted} is not a parent of ${oid}`);
-  return [wanted ?? parents[0] ?? await emptyTree(root), oid];
-}
-async function readCommit(root, { oid, parent, filter, skip }) {
-  const output = await git(root, [...LOG, "-1", "--format=%P%n%aN%n%aE%n%at%n%B", oid]);
-  const [parentOids = "", author = "", email = "", time = "", ...message] = output.toString("utf8").replace(/\0$/, "").split(`
-`);
-  const parents = parentOids.split(" ").filter(Boolean);
-  const files = await readChangedFiles(root, await sidesOf(root, oid, parents, parent));
-  const wanted = filter?.trim().toLowerCase() ?? "";
-  const matches = files.filter(({ path, origPath }) => `${path}
-${origPath ?? ""}`.toLowerCase().includes(wanted));
-  const sum = (count) => files.reduce((total, file) => total + (count(file) ?? 0), 0);
-  return {
-    message: message.join(`
-`).trim(),
-    author,
-    email,
-    time: Number(time),
-    parents,
-    files: matches.slice(skip, skip + FILES_PAGE),
-    matching: matches.length,
-    total: files.length,
-    additions: sum(({ additions }) => additions),
-    deletions: sum(({ deletions }) => deletions)
-  };
-}
-async function readCommitDiff(root, request) {
-  return diffCommits(root, await sidesOf(root, request.oid, await readParents(root, request.oid), request.parent), request);
 }
 
 // src/service/cleanup.ts
@@ -7801,7 +7567,7 @@ async function clearRescheduled(root, { failure }, rescheduled) {
   }
   await gitToEnd(root, ["read-tree", "--reset", "-u", "--no-recurse-submodules", "HEAD"]);
 }
-var failureOf2 = (output) => output.split(/[\r\n]+/).filter((line) => !/^(hint:|Rebasing \(|Could not apply )/.test(line)).join(`
+var failureOf = (output) => output.split(/[\r\n]+/).filter((line) => !/^(hint:|Rebasing \(|Could not apply )/.test(line)).join(`
 `).trim();
 async function runCleanup(root, run, saved, args, env) {
   const settings = cleanupSettings(saved);
@@ -7824,7 +7590,7 @@ async function runCleanup(root, run, saved, args, env) {
       await forgetEdit(root, saved);
   } else if (!isStopped && !result.isCut) {
     const { following } = await readSteps(folder);
-    await saveRecord(root, { ...saved, failure: { step: following, output: failureOf2(output), tree: await text(root, ["write-tree"]) } });
+    await saveRecord(root, { ...saved, failure: { step: following, output: failureOf(output), tree: await text(root, ["write-tree"]) } });
   }
   return isStopped ? {} : { error: { code: "GIT_FAILED", message: "git rebase failed", output } };
 }
@@ -8689,8 +8455,7 @@ async function describeConflicted(root, entry) {
   }
   return { ...entry, ...known };
 }
-async function readWorktrees(root) {
-  const output = (await git(root, ["worktree", "list", "--porcelain"])).toString("utf8");
+function parseWorktrees(output) {
   const worktrees = [];
   for (const block of output.split(/\r?\n\r?\n/)) {
     const fields = new Map(block.split(/\r?\n/).map((line) => {
@@ -8700,10 +8465,17 @@ async function readWorktrees(root) {
     const path = fields.get("worktree");
     if (!path || fields.has("bare"))
       continue;
-    const exists = await stat2(path).then(() => true, () => false);
-    if (!exists)
-      continue;
     worktrees.push({ path: resolve(path), branch: fields.get("branch")?.replace("refs/heads/", "") ?? null });
+  }
+  return worktrees;
+}
+async function readWorktrees(root) {
+  const output = (await git(root, ["worktree", "list", "--porcelain"])).toString("utf8");
+  const worktrees = [];
+  for (const entry of parseWorktrees(output)) {
+    const exists = await stat2(entry.path).then(() => true, () => false);
+    if (exists)
+      worktrees.push(entry);
   }
   return worktrees;
 }
@@ -9056,10 +8828,376 @@ function parseBlame(output) {
   return { kind: "text", commits, lines };
 }
 
+// src/service/sync.ts
+import { existsSync as existsSync4 } from "node:fs";
+import { resolve as resolve2 } from "node:path";
+import { spawn as spawn3 } from "node:child_process";
+var MAX_PREVIEW = 100;
+async function requireBranchName(root, name) {
+  const { code } = await runGit(root, ["check-ref-format", `refs/heads/${name}`]);
+  if (code !== 0 || name.startsWith("-") || name === "HEAD")
+    throw new ServiceError("BAD_REQUEST", `${name} is not a valid branch name`);
+  return name;
+}
+async function readRemotes(root) {
+  return (await git(root, ["remote"])).toString("utf8").split(`
+`).filter(Boolean);
+}
+async function requireRemote(root, name) {
+  if (!(await readRemotes(root)).includes(name))
+    throw new ServiceError("BAD_REQUEST", `there is no remote named ${name}`);
+  return name;
+}
+async function requireCheckedOut(root, branch) {
+  if ((await readStatus(root)).branch !== branch)
+    throw new ServiceError("STALE", `${branch} is no longer checked out`);
+}
+function startSync(root, request) {
+  return startJob(root, { jobId: request.jobId, kind: request.action, ...request.action === "update" ? { branch: request.branch } : {} }, async () => {
+    if (!["fetch", "unshallow", "delete-remote"].includes(request.action))
+      await refuseDuringOperation(root);
+    if (request.action === "update")
+      return prepareUpdate(root, request);
+    const args = await commandFor(root, request);
+    return async (run) => {
+      await stopAutoFetch();
+      const { isDone, stdout, output } = await run(args);
+      if (!isDone)
+        return { error: failureOf2(request.action, stdout, output) };
+      resumeAutoFetch(root);
+      return request.action === "preview" ? { result: await readReplaced(root, request.branch) } : {};
+    };
+  });
+}
+async function commandFor(root, request) {
+  if (request.action === "fetch")
+    return ["fetch", "--all"];
+  if (request.action === "unshallow")
+    return ["fetch", "--unshallow"];
+  if (request.action === "pull" || request.action === "pull-rebase") {
+    await requireCheckedOut(root, request.branch);
+    if (request.action === "pull-rebase")
+      return ["pull", "--rebase"];
+    return ["pull", "--no-edit", ...await hasPullSettings(root, request.branch) ? [] : ["--no-rebase"]];
+  }
+  const remote = await requireRemote(root, request.remote);
+  if (request.action === "publish")
+    return ["push", "--porcelain", "-u", remote, await localBranch(root, request.branch)];
+  const target = `refs/heads/${await requireBranchName(root, request.target)}`;
+  if (request.action === "preview") {
+    await localBranch(root, request.branch);
+    return ["fetch", remote, target];
+  }
+  const lease = "remoteOid" in request ? [`--force-with-lease=${target}:${request.remoteOid}`] : [];
+  if (request.action === "delete-remote")
+    return ["push", "--porcelain", ...lease, remote, `:${target}`];
+  if (request.action === "force")
+    return ["push", "--porcelain", ...lease, remote, `${request.oid}:${target}`];
+  if (request.target !== request.branch && !request.confirmed) {
+    throw new ServiceError("NEEDS_CONFIRM", `${request.branch} would be pushed to ${remote}/${request.target}`);
+  }
+  return ["push", "--porcelain", remote, `${await localBranch(root, request.branch)}:${target}`];
+}
+async function localBranch(root, name) {
+  return `refs/heads/${await requireBranchName(root, name)}`;
+}
+async function hasPullSettings(root, branch) {
+  for (const name of ["pull.rebase", "pull.ff", `branch.${branch}.rebase`]) {
+    if ((await runGit(root, ["config", "--get", name])).code === 0)
+      return true;
+  }
+  return false;
+}
+function failureOf2(action, stdout, output) {
+  const message = `git ${["fetch", "unshallow", "preview", "update"].includes(action) ? "fetch" : action.startsWith("pull") ? "pull" : "push"} failed`;
+  if (AUTH_FAILED.test(output))
+    return { code: "AUTH", message, output };
+  if (/^!\t.*\t\[rejected\]/m.test(stdout))
+    return { code: "REJECTED", message, output };
+  return { code: "GIT_FAILED", message, output };
+}
+function updateError(message, output = "") {
+  return { error: { code: "GIT_FAILED", message, output } };
+}
+async function readBranchUpstream(root, branch) {
+  const output = (await git(root, [
+    "for-each-ref",
+    "--format=%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)",
+    `refs/heads/${branch}`
+  ])).toString("utf8").replace(/\r?\n$/, "");
+  const [remote = "", remoteRef = "", trackingRef = ""] = output.split("\x00");
+  if (!remote || remote === "." || !remoteRef.startsWith("refs/heads/") || !trackingRef.startsWith("refs/remotes/"))
+    return null;
+  return { remote, remoteRef, trackingRef };
+}
+async function worktreesWithBranch(root, branch) {
+  const output = (await git(root, ["worktree", "list", "--porcelain"])).toString("utf8");
+  return parseWorktrees(output).filter((entry) => entry.branch === branch).map(({ path }) => path);
+}
+async function commitOrNull(root, ref) {
+  try {
+    return await commitOf(root, ref);
+  } catch (error) {
+    if (error instanceof ServiceError && error.code === "BAD_REQUEST")
+      return null;
+    throw error;
+  }
+}
+async function isAncestor(root, older, newer) {
+  const { code, stderr } = await runGit(root, ["merge-base", "--is-ancestor", older, newer]);
+  if (code === 0)
+    return true;
+  if (code === 1)
+    return false;
+  throw new ServiceError("GIT_FAILED", "git merge-base failed", stderr);
+}
+async function commitCount(root, range) {
+  const { code, stdout, stderr } = await runGit(root, ["rev-list", "--count", range]);
+  if (code !== 0)
+    throw new ServiceError("GIT_FAILED", "git rev-list failed", stderr);
+  return Number(stdout.toString("utf8").trim());
+}
+async function prepareUpdate(root, request) {
+  const branch = await requireBranchName(root, request.branch);
+  const remote = await requireRemote(root, request.remote);
+  const upstream = await requireBranchName(root, request.upstream);
+  if ((await readStatus(root)).branch === branch)
+    throw new ServiceError("STALE", `${branch} is now checked out`);
+  if (!await commitOrNull(root, `refs/heads/${branch}`))
+    throw new ServiceError("STALE", `${branch} no longer exists`);
+  const found = await readBranchUpstream(root, branch);
+  if (!found || found.remote !== remote || found.remoteRef !== `refs/heads/${upstream}`) {
+    throw new ServiceError("STALE", `${branch} now tracks a different branch`);
+  }
+  return async (run) => {
+    await stopAutoFetch();
+    const fetched = await run(["fetch", remote, `+${found.remoteRef}:${found.trackingRef}`]);
+    if (!fetched.isDone)
+      return { error: failureOf2("update", fetched.stdout, fetched.output) };
+    resumeAutoFetch(root);
+    if ((await readStatus(root)).branch === branch)
+      return updateError(`${branch} is now checked out`);
+    const after = await readBranchUpstream(root, branch);
+    if (!after || after.remote !== remote || after.remoteRef !== found.remoteRef || after.trackingRef !== found.trackingRef) {
+      return updateError(`${branch} now tracks a different branch`);
+    }
+    const localTip = await commitOrNull(root, `refs/heads/${branch}`);
+    if (!localTip)
+      return updateError(`${branch} no longer exists`);
+    const remoteTip = await commitOrNull(root, found.trackingRef);
+    if (!remoteTip)
+      return updateError(`${remote}/${upstream} no longer exists`);
+    if (localTip === remoteTip)
+      return { update: { outcome: "up-to-date", behind: 0, ahead: 0 } };
+    if (await isAncestor(root, localTip, remoteTip)) {
+      const behind = await commitCount(root, `${localTip}..${remoteTip}`);
+      const worktrees = await worktreesWithBranch(root, branch);
+      if (worktrees.some((path) => resolve2(path) === resolve2(root)))
+        return updateError(`${branch} is now checked out`);
+      if (worktrees.length > 1) {
+        return { update: { outcome: "blocked", behind, ahead: 0, worktrees, blockedBy: "multiple" } };
+      }
+      const [tree] = worktrees;
+      if (!tree) {
+        const updated = await run([
+          "update-ref",
+          "-m",
+          `Git+ update ${branch} to ${remote}/${upstream}`,
+          `refs/heads/${branch}`,
+          remoteTip,
+          localTip
+        ]);
+        if (!updated.isDone)
+          return updateError("git update-ref failed", updated.output);
+        return { update: { outcome: "updated", behind, ahead: 0 } };
+      }
+      if (!existsSync4(tree))
+        return updateError(`${branch} is checked out in ${tree}, which no longer exists`);
+      const treeStatus = await readStatus(tree);
+      const operation = await readOperation(tree, treeStatus);
+      const hasChanges = treeStatus.staged.length > 0 || treeStatus.conflicted.length > 0 || treeStatus.unstaged.some(({ status }) => status !== "?");
+      if (operation || hasChanges) {
+        return {
+          update: {
+            outcome: "blocked",
+            behind,
+            ahead: 0,
+            worktrees: [tree],
+            blockedBy: operation ? "operation" : "changes"
+          }
+        };
+      }
+      const merged = await run(["-C", tree, "merge", "--ff-only", remoteTip]);
+      if (!merged.isDone)
+        return updateError("git merge failed", merged.output);
+      return { update: { outcome: "updated", behind, ahead: 0, worktrees: [tree] } };
+    }
+    if (await isAncestor(root, remoteTip, localTip)) {
+      const ahead = await commitCount(root, `${remoteTip}..${localTip}`);
+      return { update: { outcome: "up-to-date", behind: 0, ahead } };
+    }
+    const behind = await commitCount(root, `${localTip}..${remoteTip}`);
+    const ahead = await commitCount(root, `${remoteTip}..${localTip}`);
+    const worktrees = await worktreesWithBranch(root, branch);
+    return { update: { outcome: "diverged", behind, ahead, ...worktrees.length > 0 ? { worktrees } : {} } };
+  };
+}
+async function readReplaced(root, branch) {
+  const remoteOid = (await git(root, ["rev-parse", "--verify", "FETCH_HEAD"])).toString("utf8").trim();
+  const oid = (await git(root, ["rev-parse", "--verify", `refs/heads/${branch}`])).toString("utf8").trim();
+  const [log, total] = await Promise.all([
+    git(root, ["log", `--max-count=${MAX_PREVIEW}`, "--no-show-signature", "--format=%H%x00%s%x00%an%x00%ct", `${oid}..${remoteOid}`]),
+    git(root, ["rev-list", "--count", `${oid}..${remoteOid}`])
+  ]);
+  const commits = log.toString("utf8").split(`
+`).filter(Boolean).map((line) => {
+    const [commit = "", subject = "", author = "", time = ""] = line.split("\x00");
+    return { oid: commit, subject, author, time: Number(time) };
+  });
+  return { oid, remoteOid, commits, total: Number(total.toString("utf8")) };
+}
+async function addRemote(root, { name, url }) {
+  await requireBranchName(root, name);
+  if (url.startsWith("-"))
+    throw new ServiceError("BAD_REQUEST", `${url} is not a repository address`);
+  await git(root, ["remote", "add", name, url]);
+}
+async function readWebUrl(root, remote) {
+  await requireRemote(root, remote);
+  const address = (await git(root, ["remote", "get-url", remote])).toString("utf8").trim();
+  const unsupported = new ServiceError("UNSUPPORTED", `${remote} has no web page`);
+  const withoutSuffix = (path) => path.replace(/^\/+/, "").replace(/\/$/, "").replace(/\.git$/, "");
+  if (/^https?:\/\//i.test(address)) {
+    const { protocol, host, pathname } = new URL(address);
+    return { url: `${protocol}//${host}/${withoutSuffix(pathname)}` };
+  }
+  const match = /^ssh:\/\/(?:[^@/]+@)?([\w.-]+)(?::\d+)?\/(.+)$/i.exec(address) ?? /^(?:[^@/:]+@)?([\w.-]{2,}):(?!\/\/)(.+)$/.exec(address);
+  const [, alias = "", path = ""] = match ?? [];
+  if (!match || alias.startsWith("-"))
+    throw unsupported;
+  const host = (await sshHost(alias)).replace(/^(?:alt)?ssh\./, "");
+  return { url: `https://${host}/${withoutSuffix(path)}` };
+}
+function sshHost(alias) {
+  return new Promise((resolve) => {
+    const child = spawn3("ssh", ["-G", alias], { env: gitEnv(), stdio: ["ignore", "pipe", "ignore"], timeout: 5000, windowsHide: true });
+    let output = "";
+    child.stdout.on("data", (chunk) => output += chunk.toString("utf8"));
+    child.on("error", () => resolve(alias));
+    child.on("close", () => resolve(/^hostname (\S+)$/m.exec(output)?.[1] ?? alias));
+  });
+}
+
+// src/service/branches.ts
+async function readBranches(root) {
+  const [heads, remotes, names] = await Promise.all([
+    git(root, [
+      "for-each-ref",
+      "--sort=-committerdate",
+      "--format=%(refname:lstrip=2)%00%(objectname)%00%(committerdate:unix)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)%00%(worktreepath)",
+      "refs/heads"
+    ]),
+    git(root, [
+      "for-each-ref",
+      "--sort=-committerdate",
+      "--format=%(refname:lstrip=2)%00%(objectname)%00%(committerdate:unix)%00%(symref)",
+      "refs/remotes"
+    ]),
+    git(root, ["remote"])
+  ]);
+  const lines = (output) => output.toString("utf8").split(`
+`).filter(Boolean);
+  const known = lines(names).sort((a, b) => b.length - a.length);
+  return {
+    local: lines(heads).map((line) => {
+      const [name = "", oid = "", time = "", remote = "", remoteRef = "", trackingRef = "", worktree] = line.split("\x00");
+      const upstream = remote && remote !== "." && remoteRef.startsWith("refs/heads/") && trackingRef.startsWith("refs/remotes/") ? { remote, branch: remoteRef.slice("refs/heads/".length) } : undefined;
+      return { name, oid, time: Number(time), ...upstream ? { upstream } : {}, worktree: worktree || undefined };
+    }),
+    remote: lines(remotes).flatMap((line) => {
+      const [full = "", oid = "", time = "", symref] = line.split("\x00");
+      const remote = known.find((candidate) => full.startsWith(`${candidate}/`));
+      return symref || !remote ? [] : [{ name: full.slice(remote.length + 1), oid, time: Number(time), remote }];
+    })
+  };
+}
+async function changeBranch(root, request) {
+  if (request.action === "detach") {
+    await refuseDuringOperation(root);
+    const args = ["--detach", request.oid];
+    if (request.stash)
+      await stashAndSwitch(root, request.oid.slice(0, 7), args);
+    else
+      await switchTo(root, args);
+    return;
+  }
+  const name = await requireBranchName(root, request.name);
+  if (request.action === "rename") {
+    await git(root, ["branch", "-m", name, await requireBranchName(root, request.to)]);
+  } else if (request.action === "delete") {
+    await deleteBranch(root, name, request.confirmed ?? false);
+  } else {
+    await refuseDuringOperation(root);
+    if (request.action === "create") {
+      await switchTo(root, ["-c", name, "--no-track", ...request.from ? [await commitOf(root, request.from)] : []]);
+      return;
+    }
+    const args = request.remote ? ["-c", name, "--track", `refs/remotes/${await requireRemote(root, request.remote)}/${name}`] : ["--no-guess", name];
+    if (request.stash)
+      await stashAndSwitch(root, name, args);
+    else
+      await switchTo(root, args);
+  }
+}
+async function stashAndSwitch(root, name, args) {
+  const newest = async () => (await runGit(root, ["rev-parse", "--verify", "--quiet", "refs/stash"])).stdout.toString("utf8").trim();
+  const before = await newest();
+  await gitToEnd(root, ["stash", "push", "--include-untracked", "-m", `Before switching to ${name}`]);
+  const stashed = await newest();
+  try {
+    await switchTo(root, args);
+  } catch (error) {
+    if (stashed === before)
+      throw error;
+    if (await bringBack(root, stashed) !== "all")
+      throw new ServiceError("GIT_FAILED", `could not switch to ${name}. Your changes are in the stash list`);
+    throw error;
+  }
+}
+async function switchTo(root, args) {
+  try {
+    await gitToEnd(root, ["switch", "--no-overwrite-ignore", ...args]);
+  } catch (error) {
+    if (error instanceof ServiceError && error.output?.includes("would be overwritten by checkout")) {
+      const files = error.output.split(`
+`).filter((line) => line.startsWith("\t")).map((line) => line.trim());
+      const { staged, unstaged } = await readStatus(root);
+      const changed = new Set([...staged, ...unstaged].map(({ path }) => path));
+      const ignored = files.filter((file) => !changed.has(file));
+      if (ignored.length > 0) {
+        throw new ServiceError("GIT_FAILED", `Git ignores these files and would replace them: ${ignored.join(", ")}. Move them away first`);
+      }
+      throw new ServiceError("WOULD_OVERWRITE", "uncommitted changes are in the way", files.join(`
+`));
+    }
+    throw error;
+  }
+}
+async function deleteBranch(root, name, isConfirmed) {
+  if (!isConfirmed) {
+    const ref = `refs/heads/${name}`;
+    const output = await git(root, ["rev-list", "--count", ref, "--not", `--exclude=${ref}`, "--all"]);
+    const count = Number(output.toString("utf8"));
+    if (count > 0)
+      throw new ServiceError("NOT_MERGED", `${name} has commits that exist nowhere else`, String(count));
+  }
+  await git(root, ["branch", "-D", name]);
+}
+
 // src/service/compare.ts
 import { copyFile, lstat as lstat8, mkdtemp as mkdtemp3, rm as rm5, stat as stat3, utimes } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
-import { join as join12, resolve as resolve2 } from "node:path";
+import { join as join12, resolve as resolve3 } from "node:path";
 async function readCompare(root, { base, filter, limit, open }) {
   const status = await readStatus(root);
   if (!status.oid)
@@ -9127,7 +9265,7 @@ async function intendToAdd(root, paths, env) {
   await git(root, ["add", "--intent-to-add", ...FROM_INPUT], nulList(paths), env);
 }
 async function withIndexCopy(root, run) {
-  const index = resolve2(root, (await git(root, ["rev-parse", "--git-path", "index"])).toString("utf8").replace(/\r?\n$/, ""));
+  const index = resolve3(root, (await git(root, ["rev-parse", "--git-path", "index"])).toString("utf8").replace(/\r?\n$/, ""));
   const folder = await mkdtemp3(join12(tmpdir2(), "git-plus-index-"));
   try {
     const copy = join12(folder, "index");

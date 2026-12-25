@@ -90,6 +90,15 @@ export async function gitToEnd(cwd: string, args: string[], input?: string | Buf
   return stdout;
 }
 
+/** The commit a ref or revision names. */
+export async function commitOf(cwd: string, ref: string): Promise<string> {
+  const { code, stdout } = await runGit(cwd, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`]);
+  // Git 2.30 prints the option back before the answer.
+  const oid = stdout.toString('utf8').trim().split('\n').at(-1);
+  if (code !== 0 || !oid) throw new ServiceError('BAD_REQUEST', `${ref} is not a commit`);
+  return oid;
+}
+
 /** The items of `-z` output as they arrive. A caller that stops early stops Git too. */
 export async function* gitRecords(cwd: string, args: string[], input: string): AsyncGenerator<string> {
   const child = start(cwd, args, input, TIMEOUT_MS);

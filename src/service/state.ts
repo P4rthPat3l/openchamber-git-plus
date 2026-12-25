@@ -327,9 +327,11 @@ export async function describeConflicted(root: string, entry: Omit<ConflictedEnt
   return { ...entry, ...known };
 }
 
-async function readWorktrees(root: string): Promise<RepoState['worktrees']> {
-  const output = (await git(root, ['worktree', 'list', '--porcelain'])).toString('utf8');
-  const worktrees: RepoState['worktrees'] = [];
+type WorktreeEntry = { path: string; branch: string | null };
+
+/** Reads `git worktree list --porcelain`, including folders that no longer exist. */
+export function parseWorktrees(output: string): WorktreeEntry[] {
+  const worktrees: WorktreeEntry[] = [];
   for (const block of output.split(/\r?\n\r?\n/)) {
     const fields = new Map(
       block.split(/\r?\n/).map((line) => {
@@ -339,13 +341,21 @@ async function readWorktrees(root: string): Promise<RepoState['worktrees']> {
     );
     const path = fields.get('worktree');
     if (!path || fields.has('bare')) continue;
+    worktrees.push({ path: resolve(path), branch: fields.get('branch')?.replace('refs/heads/', '') ?? null });
+  }
+  return worktrees;
+}
+
+async function readWorktrees(root: string): Promise<RepoState['worktrees']> {
+  const output = (await git(root, ['worktree', 'list', '--porcelain'])).toString('utf8');
+  const worktrees: RepoState['worktrees'] = [];
+  for (const entry of parseWorktrees(output)) {
     // Git 2.30 lists a deleted worktree without marking it, so check the folder.
-    const exists = await stat(path).then(
+    const exists = await stat(entry.path).then(
       () => true,
       () => false,
     );
-    if (!exists) continue;
-    worktrees.push({ path: resolve(path), branch: fields.get('branch')?.replace('refs/heads/', '') ?? null });
+    if (exists) worktrees.push(entry);
   }
   return worktrees;
 }

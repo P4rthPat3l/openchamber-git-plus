@@ -50,8 +50,29 @@ function withRemote() {
     git(other, 'push', '-q', 'origin', 'main');
     return oid;
   };
-  return { repo, remote, pushFromOther };
+  return { repo, remote, other, pushFromOther };
 }
+
+/** A repository on `main` and a `feature` branch tracking `origin/feature`, with a clone that can push to it. */
+function withFeature() {
+  const base = withRemote();
+  const { repo, other, pushFromOther } = base;
+  git(repo, 'branch', 'feature');
+  git(repo, 'push', '-q', '-u', 'origin', 'feature');
+  const pushFeature = (path: string, content: string) => {
+    git(other, 'fetch', '-q', 'origin');
+    if (git(other, 'branch', '--list', 'feature').trim()) git(other, 'switch', '-q', 'feature');
+    else git(other, 'switch', '-qc', 'feature', '--track', 'origin/feature');
+    const oid = commit(other, path, content);
+    git(other, 'push', '-q', 'origin', 'feature');
+    git(other, 'switch', '-q', 'main');
+    return oid;
+  };
+  return { ...base, pushFeature, pushMain: pushFromOther };
+}
+
+const update = (repo: string, branch: string, remote = 'origin', upstream = branch) =>
+  sync(repo, { action: 'update', branch, remote, upstream });
 
 test('publishes a new branch, then pushes to it', async () => {
   const { repo, remote } = withRemote();
@@ -292,6 +313,199 @@ test('a name that Git could read as an option is refused', async () => {
 
   expect(await start(repo, { action: 'push', branch: 'main', remote: '--receive-pack=touch x', target: 'main' })).toMatchObject(failed('BAD_REQUEST'));
   expect(await start(repo, { action: 'push', branch: 'main', remote: 'origin', target: '--delete' })).toMatchObject(failed('BAD_REQUEST'));
+});
+
+test('updates another branch without switching or touching the current worktree', async () => {
+  const { repo, pushFeature, pushMain } = withFeature();
+  const onMain = head(repo);
+  const originMain = head(repo, 'origin/main');
+  write(repo, 'a.txt', 'staged\n');
+  git(repo, 'add', 'a.txt');
+  write(repo, 'a.txt', 'working\n');
+  write(repo, 'notes.txt', 'mine\n');
+
+  const featureTip = pushFeature('f.txt', 'feature\n');
+  pushMain('m.txt', 'main\n');
+
+  const job = await update(repo, 'feature');
+  expect(job).toMatchObject({
+    kind: 'update',
+    branch: 'feature',
+    status: 'done',
+    update: { outcome: 'updated', behind: 1, ahead: 0 },
+  });
+  expect(head(repo, 'feature')).toBe(featureTip);
+  expect(head(repo, 'origin/feature')).toBe(featureTip);
+  // Only the branch that was asked for is fetched.
+  expect(head(repo, 'origin/main')).toBe(originMain);
+  expect(git(repo, 'branch', '--show-current').trim()).toBe('main');
+  expect(head(repo, 'main')).toBe(onMain);
+  expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('working\n');
+  expect(git(repo, 'diff', '--cached', '--name-only').trim()).toBe('a.txt');
+  expect(git(repo, 'status', '--porcelain')).toContain('?? notes.txt');
+  expect(readFileSync(join(repo, 'notes.txt'), 'utf8')).toBe('mine\n');
+});
+
+test('reports a branch that is level or ahead without moving it', async () => {
+  const { repo } = withFeature();
+  expect(await update(repo, 'feature')).toMatchObject({
+    status: 'done',
+    update: { outcome: 'up-to-date', behind: 0, ahead: 0 },
+  });
+
+  const remoteTip = head(repo, 'origin/feature');
+  git(repo, 'switch', '-q', 'feature');
+  const local = commit(repo, 'local.txt', 'local\n');
+  git(repo, 'switch', '-q', 'main');
+
+  expect(await update(repo, 'feature')).toMatchObject({
+    status: 'done',
+    update: { outcome: 'up-to-date', behind: 0, ahead: 1 },
+  });
+  expect(head(repo, 'feature')).toBe(local);
+  expect(head(repo, 'origin/feature')).toBe(remoteTip);
+});
+
+test('reports a diverged branch and leaves the local branch where it is', async () => {
+  const { repo, pushFeature } = withFeature();
+  git(repo, 'switch', '-q', 'feature');
+  const local = commit(repo, 'local.txt', 'local\n');
+  git(repo, 'switch', '-q', 'main');
+  const remoteTip = pushFeature('remote.txt', 'remote\n');
+
+  const job = await update(repo, 'feature');
+  expect(job).toMatchObject({
+    status: 'done',
+    update: { outcome: 'diverged', behind: 1, ahead: 1 },
+  });
+  expect(head(repo, 'feature')).toBe(local);
+  expect(head(repo, 'origin/feature')).toBe(remoteTip);
+});
+
+test('fast-forwards a clean branch in another worktree and leaves untracked files alone', async () => {
+  const { repo, pushFeature } = withFeature();
+  const tree = temporaryFolder();
+  git(repo, 'worktree', 'add', '-q', tree, 'feature');
+  write(tree, 'stray.txt', 'stray\n');
+  const tip = pushFeature('f.txt', 'new\n');
+
+  const job = await update(repo, 'feature');
+  expect(job).toMatchObject({
+    status: 'done',
+    update: { outcome: 'updated', behind: 1, worktrees: [tree] },
+  });
+  expect(head(repo, 'feature')).toBe(tip);
+  expect(readFileSync(join(tree, 'f.txt'), 'utf8')).toBe('new\n');
+  expect(readFileSync(join(tree, 'stray.txt'), 'utf8')).toBe('stray\n');
+  expect(git(repo, 'branch', '--show-current').trim()).toBe('main');
+  expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('a\n');
+
+  // An untracked file in the way makes Git refuse, and the branch does not move.
+  const before = head(repo, 'feature');
+  const blocking = pushFeature('stray.txt', 'theirs\n');
+  const failed = await update(repo, 'feature');
+  expect(failed).toMatchObject({ status: 'failed', error: { code: 'GIT_FAILED' } });
+  expect(failed.error?.output).toContain('stray.txt');
+  expect(head(repo, 'feature')).toBe(before);
+  expect(head(repo, 'origin/feature')).toBe(blocking);
+  expect(readFileSync(join(tree, 'stray.txt'), 'utf8')).toBe('stray\n');
+});
+
+test('refuses a dirty worktree holding the branch', async () => {
+  const { repo, pushFeature } = withFeature();
+  const tree = temporaryFolder();
+  git(repo, 'worktree', 'add', '-q', tree, 'feature');
+  write(tree, 'a.txt', 'mine\n');
+  const before = head(repo, 'feature');
+  pushFeature('remote.txt', 'remote\n');
+
+  const dirty = await update(repo, 'feature');
+  expect(dirty).toMatchObject({
+    status: 'done',
+    update: { outcome: 'blocked', blockedBy: 'changes', worktrees: [tree], behind: 1 },
+  });
+  expect(head(repo, 'feature')).toBe(before);
+  expect(readFileSync(join(tree, 'a.txt'), 'utf8')).toBe('mine\n');
+});
+
+test('reports a stopped operation in another worktree before changes', async () => {
+  const { repo, pushFeature } = withFeature();
+  git(repo, 'switch', '-q', 'feature');
+  commit(repo, 'a.txt', 'feature\n');
+  git(repo, 'push', '-q', 'origin', 'feature');
+  git(repo, 'switch', '-q', 'main');
+  const tree = temporaryFolder();
+  git(repo, 'worktree', 'add', '-q', tree, 'feature');
+
+  git(repo, 'switch', '-qc', 'conflict', 'main');
+  commit(repo, 'a.txt', 'conflict\n');
+  git(repo, 'switch', '-q', 'main');
+  git(tree, 'merge', 'conflict');
+  pushFeature('remote.txt', 'remote\n');
+  const before = head(repo, 'feature');
+
+  const stopped = await update(repo, 'feature');
+  expect(stopped).toMatchObject({
+    status: 'done',
+    update: { outcome: 'blocked', blockedBy: 'operation', worktrees: [tree], behind: 1 },
+  });
+  expect(head(repo, 'feature')).toBe(before);
+});
+
+test('refuses a branch checked out in more than one worktree', async () => {
+  const { repo, pushFeature } = withFeature();
+  const first = temporaryFolder();
+  const second = temporaryFolder();
+  git(repo, 'worktree', 'add', '-q', first, 'feature');
+  git(repo, 'worktree', 'add', '-q', '--force', second, 'feature');
+  const before = head(repo, 'feature');
+  pushFeature('remote.txt', 'remote\n');
+
+  const multiple = await update(repo, 'feature');
+  expect(multiple).toMatchObject({
+    status: 'done',
+    update: { outcome: 'blocked', blockedBy: 'multiple' },
+  });
+  expect(multiple.update?.worktrees?.slice().sort()).toEqual([first, second].sort());
+  expect(head(repo, 'feature')).toBe(before);
+});
+
+test('refuses stale update requests without changing anything', async () => {
+  const { repo } = withFeature();
+  const before = head(repo, 'feature');
+
+  expect(await start(repo, { action: 'update', branch: 'main', remote: 'origin', upstream: 'main' })).toMatchObject(failed('STALE'));
+  expect(await start(repo, { action: 'update', branch: 'feature', remote: 'origin', upstream: 'main' })).toMatchObject(failed('STALE'));
+  expect(await start(repo, { action: 'update', branch: 'ghost', remote: 'origin', upstream: 'ghost' })).toMatchObject(failed('STALE'));
+
+  git(repo, 'branch', '-D', 'feature');
+  expect(await start(repo, { action: 'update', branch: 'feature', remote: 'origin', upstream: 'feature' })).toMatchObject(failed('STALE'));
+  expect(head(repo, 'refs/remotes/origin/feature')).not.toBe('');
+  expect(before).toBe(head(repo, 'main'));
+});
+
+test('a missing remote branch fails the fetch and keeps the local branch', async () => {
+  const { repo } = withFeature();
+  const local = head(repo, 'feature');
+  git(repo, 'push', '-q', 'origin', '--delete', 'feature');
+
+  const job = await update(repo, 'feature');
+  expect(job).toMatchObject({ status: 'failed', error: { code: 'GIT_FAILED', message: 'git fetch failed' } });
+  expect(job.error?.output).toContain('remote ref');
+  expect(head(repo, 'feature')).toBe(local);
+});
+
+test('an update is refused while an operation is stopped', async () => {
+  const { repo } = withFeature();
+  git(repo, 'branch', 'side');
+  write(repo, 'a.txt', 'main\n');
+  git(repo, 'commit', '-qam', 'main');
+  git(repo, 'switch', '-q', 'side');
+  commit(repo, 'a.txt', 'side\n');
+  git(repo, 'switch', '-q', 'main');
+  git(repo, 'merge', 'side');
+
+  expect(await start(repo, { action: 'update', branch: 'feature', remote: 'origin', upstream: 'feature' })).toMatchObject(failed('BUSY'));
 });
 
 test('adds a remote and finds the web page of each kind of address', async () => {

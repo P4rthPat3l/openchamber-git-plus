@@ -111,6 +111,32 @@ test('branch actions open in a popup that leaves the list in place', async ({ pa
   await expect(page.getByTestId('branch-menu-more-button-side')).toBeFocused();
 });
 
+test('branch actions keep a long branch name whole and offer it on hover', async ({ page }) => {
+  const repo = simple();
+  const branch = 'feat/12860-admin-configured-feature-with-a-long-name';
+  git(repo, 'branch', '-m', 'main', branch);
+  git(repo, 'branch', 'side');
+  await open(page, repo);
+
+  await openMenu(page);
+  await more(page, 'side');
+  const actions = page.getByTestId('branch-actions');
+  const merge = page.getByTestId('branch-menu-merge-button-side');
+  const rebase = page.getByTestId('branch-menu-rebase-button-side');
+  await expect(merge).toHaveText(`Merge into ${branch}`);
+  await expect(rebase).toHaveText(`Rebase ${branch} onto it`);
+  await expect(merge).toHaveAttribute('title', `Merge into ${branch}`);
+
+  const viewport = page.viewportSize();
+  const box = await actions.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(4);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(viewport!.width - 4);
+  for (const label of [merge.locator('.oc-sdk-option-label'), rebase.locator('.oc-sdk-option-label')]) {
+    expect(await label.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  }
+});
+
 test('a branch held by another worktree says where it is', async ({ page }) => {
   const repo = twoBranches();
   const tree = join(temporaryFolder(), 'side-tree');
@@ -512,4 +538,152 @@ test('a stash that names no branch shows only its age', async ({ page }) => {
 
   await expect(page.getByTestId('stash-toggle-0')).toContainText('kept by hand');
   await expect(page.locator('.stash-from')).toHaveText('now');
+});
+
+/** A repository on `main` with `feature` tracking `origin/feature`, and a clone that can push to it. */
+function withFeature() {
+  const base = withRemote();
+  const { repo, remote } = base;
+  git(repo, 'branch', 'feature');
+  git(repo, 'push', '-q', '-u', 'origin', 'feature');
+  const other = temporaryFolder();
+  git(other, 'clone', '-q', remote, '.');
+  setAuthor(other);
+  const pushFeature = (path: string, content: string) => {
+    git(other, 'fetch', '-q', 'origin');
+    if (git(other, 'branch', '--list', 'feature').trim()) git(other, 'switch', '-q', 'feature');
+    else git(other, 'switch', '-qc', 'feature', '--track', 'origin/feature');
+    commitFile(other, path, content);
+    const oid = head(other);
+    git(other, 'push', '-q', 'origin', 'feature');
+    git(other, 'switch', '-q', 'main');
+    return oid;
+  };
+  return { ...base, other, pushFeature };
+}
+
+test('updates another branch from its actions without switching', async ({ page }) => {
+  const { repo, pushFeature } = withFeature();
+  const tip = pushFeature('f.txt', 'feature\n');
+  git(repo, 'branch', 'side');
+  git(repo, 'push', '-q', 'origin', 'main:remote-only');
+  await open(page, repo);
+
+  await openMenu(page);
+  await more(page, 'main');
+  await expect(page.getByTestId('branch-menu-update-button-main')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await more(page, 'side');
+  await expect(page.getByTestId('branch-menu-update-button-side')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await more(page, 'origin/remote-only');
+  await expect(page.getByTestId('branch-menu-update-button-origin/remote-only')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await more(page, 'feature');
+  await expect(page.getByTestId('branch-menu-update-button-feature')).toHaveText('Update from origin/feature');
+  await page.getByTestId('branch-menu-update-button-feature').click();
+
+  await expect.poll(() => page.evaluate(() => window.harness.toasts.join())).toContain('Updated feature to origin/feature (1 commit)');
+  expect(head(repo, 'feature')).toBe(tip);
+  expect(current(repo)).toBe('main');
+  expect(read(repo, 'a.txt')).toBe('a\n');
+});
+
+test('a diverged update offers to switch to the branch', async ({ page }) => {
+  const { repo, pushFeature } = withFeature();
+  git(repo, 'switch', '-q', 'feature');
+  commitFile(repo, 'local.txt', 'local\n');
+  const local = head(repo);
+  git(repo, 'switch', '-q', 'main');
+  pushFeature('remote.txt', 'remote\n');
+  await open(page, repo);
+
+  await openMenu(page);
+  await more(page, 'feature');
+  await page.getByTestId('branch-menu-update-button-feature').click();
+
+  const dialog = page.getByTestId('update-diverged-dialog');
+  await expect(dialog).toContainText('feature has 1 commit that origin/feature does not');
+  await expect(dialog).toContainText('origin/feature has 1 commit that feature does not');
+  await expect(page.getByTestId('branch-menu')).toHaveCount(0);
+  expect(head(repo, 'feature')).toBe(local);
+
+  await press(page, 'update-diverged-dialog-confirm');
+  await expect(page.getByTestId('branch-name')).toHaveText('feature');
+  expect(current(repo)).toBe('feature');
+});
+
+test('a diverged branch in another worktree names it and offers no switch', async ({ page }) => {
+  const { repo, pushFeature } = withFeature();
+  const tree = temporaryFolder();
+  git(repo, 'worktree', 'add', '-q', tree, 'feature');
+  commitFile(tree, 'local.txt', 'local\n');
+  const local = head(repo, 'feature');
+  pushFeature('remote.txt', 'remote\n');
+  await open(page, repo);
+
+  await openMenu(page);
+  await more(page, 'feature');
+  await page.getByTestId('branch-menu-update-button-feature').click();
+
+  const dialog = page.getByTestId('update-diverged-dialog');
+  await expect(dialog).toContainText(tree);
+  await expect(dialog).not.toContainText('Switch to feature');
+  await press(page, 'update-diverged-dialog-confirm');
+  expect(head(repo, 'feature')).toBe(local);
+});
+
+test('an update blocked by changes in another worktree names it', async ({ page }) => {
+  const { repo, pushFeature } = withFeature();
+  const tree = temporaryFolder();
+  git(repo, 'worktree', 'add', '-q', tree, 'feature');
+  write(tree, 'a.txt', 'mine\n');
+  const before = head(repo, 'feature');
+  pushFeature('remote.txt', 'remote\n');
+  await open(page, repo);
+
+  await openMenu(page);
+  await more(page, 'feature');
+  await page.getByTestId('branch-menu-update-button-feature').click();
+
+  const dialog = page.getByTestId('update-blocked-dialog');
+  await expect(dialog).toContainText(tree);
+  await expect(dialog).toContainText('which has changes');
+  expect(head(repo, 'feature')).toBe(before);
+});
+
+test('Update is disabled while an operation is stopped', async ({ page }) => {
+  const { repo } = withFeature();
+  git(repo, 'branch', 'side');
+  write(repo, 'a.txt', 'main\n');
+  git(repo, 'commit', '-qam', 'main');
+  git(repo, 'switch', '-q', 'side');
+  commitFile(repo, 'a.txt', 'side\n');
+  git(repo, 'switch', '-q', 'main');
+  git(repo, 'merge', 'side');
+  await open(page, repo);
+
+  await openMenu(page);
+  await expect(page.getByTestId('branch-menu')).toContainText('Finish or abort the merge first.');
+  await more(page, 'feature');
+  await expect(page.getByTestId('branch-menu-update-button-feature')).toBeDisabled();
+});
+
+test('a running update names its branch and can be cancelled', async ({ page }) => {
+  test.skip(process.platform === 'win32', 'needs a shell script');
+  const { repo, pushFeature } = withFeature();
+  const before = head(repo, 'feature');
+  pushFeature('remote.txt', 'remote\n');
+  write(repo, '.git/slow-upload-pack', '#!/bin/sh\nsleep 60\nexec git-upload-pack "$@"\n', 0o755);
+  git(repo, 'config', 'remote.origin.uploadpack', join(repo, '.git', 'slow-upload-pack'));
+  await open(page, repo);
+
+  await openMenu(page);
+  await more(page, 'feature');
+  await page.getByTestId('branch-menu-update-button-feature').click();
+
+  await expect(page.getByTestId('job-spinner')).toHaveText('Updating feature…');
+  await page.getByTestId('job-cancel-button').click();
+  await expect(page.getByTestId('job-spinner')).toHaveCount(0);
+  expect(head(repo, 'feature')).toBe(before);
 });

@@ -15,7 +15,7 @@ const DRAIN_MS = 500;
 type Result = { isDone: boolean; isCut?: boolean; stdout: string; output: string };
 /** Runs Git without a time limit, in a way that cancelling the job stops. */
 export type Run = (args: string[], input?: string, env?: NodeJS.ProcessEnv) => Promise<Result>;
-export type Outcome = Pick<Job, 'committed' | 'result' | 'error'>;
+export type Outcome = Pick<Job, 'committed' | 'result' | 'update' | 'error'>;
 type Running = { job: Job; child?: ChildProcess; isAtWork: boolean };
 
 // The latest job of each repository.
@@ -36,7 +36,7 @@ export const isAnyJobRunning = () => [...jobs.values()].some(({ job }) => job.st
  */
 export function startJob(
   root: string,
-  { jobId, kind }: { jobId: string; kind: Job['kind'] },
+  { jobId, kind, branch }: { jobId: string; kind: Job['kind']; branch?: string },
   prepare: () => Promise<(run: Run) => Promise<Outcome>>,
 ): Promise<Job> {
   const known = latestJob(root);
@@ -44,7 +44,7 @@ export function startJob(
   return new Promise((resolve, reject) => {
     withLock(root, async () => {
       const work = await prepare();
-      const running: Running = { job: { id: jobId, kind, status: 'running' }, isAtWork: true };
+      const running: Running = { job: { id: jobId, kind, status: 'running', ...(branch ? { branch } : {}) }, isAtWork: true };
       const { job } = running;
       jobs.set(root, running);
       resolve(job);

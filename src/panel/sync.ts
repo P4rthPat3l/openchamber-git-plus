@@ -18,6 +18,7 @@ export const JOB_LABELS: Record<Job['kind'], PanelKey> = {
   unshallow: 'jobs.unshallow',
   pull: 'jobs.pull',
   'pull-rebase': 'jobs.pull',
+  update: 'jobs.update',
   push: 'jobs.push',
   publish: 'jobs.publish',
   preview: 'jobs.preview',
@@ -38,6 +39,7 @@ const VERBS: Record<SyncAction['action'], PanelKey> = {
   unshallow: 'sync.action.unshallow',
   pull: 'sync.action.pull',
   'pull-rebase': 'sync.action.pull',
+  update: 'sync.action.update',
   push: 'sync.action.push',
   publish: 'sync.action.publish',
   preview: 'sync.action.preview',
@@ -116,7 +118,17 @@ export function syncCommands(host: Host, viewId: string, actions: Actions, isMul
     const name = repoName(repo);
     const title = name ? t('sync.couldNotRepo', { action: t(VERBS[action.action]), name }) : t('sync.couldNot', { action: t(VERBS[action.action]) });
     if (error.code === 'AUTH') {
-      const command = `git -C ${quote(root)} ${action.action === 'unshallow' ? 'fetch --unshallow' : action.action === 'preview' || action.action === 'fetch' ? 'fetch' : action.action.startsWith('pull') ? 'pull' : 'push'}`;
+      const command = `git -C ${quote(root)} ${
+        action.action === 'unshallow'
+          ? 'fetch --unshallow'
+          : action.action === 'update'
+            ? `fetch ${action.remote} ${action.upstream}`
+            : action.action === 'preview' || action.action === 'fetch'
+              ? 'fetch'
+              : action.action.startsWith('pull')
+                ? 'pull'
+                : 'push'
+      }`;
       return actions.ask({
         testId: 'auth-dialog',
         title,

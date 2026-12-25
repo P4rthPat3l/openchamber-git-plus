@@ -10,7 +10,7 @@ import { post, postPaths, randomId, toFailure, type Host, type ServiceFailure } 
 export type Target = { root: string; files: ListFile[] };
 
 /** A job this panel started and is waiting for. */
-export type RunningJob = { root: string; id: string; kind: Job['kind'] };
+export type RunningJob = { root: string; id: string; kind: Job['kind']; branch?: string };
 
 export type Actions = ReturnType<typeof useActions>;
 
@@ -104,7 +104,8 @@ export function useActions(
   /** Starts a job and waits for it, showing it meanwhile. Call it inside `write`. */
   const runJob = async <Request extends { repo: string }>(path: '/commit' | '/sync' | '/operation' | '/pick' | '/integrate' | '/cleanup', kind: Job['kind'], request: Request) => {
     const id = randomId();
-    setStarted({ folder, root: request.repo, id, kind });
+    const branch = 'branch' in request && typeof request.branch === 'string' ? request.branch : undefined;
+    setStarted({ folder, root: request.repo, id, kind, ...(branch ? { branch } : {}) });
     try {
       return await waitForJob(host, viewId, path, { ...request, jobId: id });
     } finally {

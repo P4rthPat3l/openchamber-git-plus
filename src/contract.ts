@@ -71,6 +71,8 @@ export const syncRequest = z.discriminatedUnion('action', [
   z.object({ repo: folder, jobId, action: z.literal('unshallow') }),
   z.object({ repo: folder, jobId, action: z.literal('pull'), branch: refName }),
   z.object({ repo: folder, jobId, action: z.literal('pull-rebase'), branch: refName }),
+  /** Fast-forwards a local branch from the upstream the branch menu showed. */
+  z.object({ repo: folder, jobId, action: z.literal('update'), branch: refName, remote: refName, upstream: refName }),
   // Pushing to a branch with another name needs `confirmed`.
   z.object({ repo: folder, jobId, action: z.literal('push'), branch: refName, remote: refName, target: refName, confirmed: z.boolean().optional() }),
   z.object({ repo: folder, jobId, action: z.literal('publish'), branch: refName, remote: refName }),
@@ -341,13 +343,29 @@ export type Job = {
   id: string;
   kind: 'commit' | SyncRequest['action'] | OperationRequest['action'] | PickRequest['action'] | IntegrateRequest['action'] | 'cleanup';
   status: 'running' | 'done' | 'failed' | 'cancelled';
+  /** The branch an `update` job is updating, so the header can name it while it runs. */
+  branch?: string;
   /** The new commit, once it exists. */
   committed?: string;
   /** Cancel was pressed, though the command may have finished first. What was to follow it must not run. */
   isCancelled?: true;
   /** A force push would put `oid` in place of `remoteOid`, and drop these commits. At most 100 are listed. */
   result?: { oid: string; remoteOid: string; commits: CommitLine[]; total: number };
+  /** What an `update` job found, or did. */
+  update?: UpdateResult;
   error?: { code: 'AUTH' | 'REJECTED' | 'GIT_FAILED'; message: string; output: string };
+};
+
+type UpdateResult = {
+  outcome: 'updated' | 'up-to-date' | 'diverged' | 'blocked';
+  /** Commits on the upstream that the local branch does not have. */
+  behind: number;
+  /** Commits on the local branch that the upstream does not have. */
+  ahead: number;
+  /** The other worktrees that hold the branch, or blocked fast-forwarding there. */
+  worktrees?: string[];
+  /** Why a worktree blocked the update. */
+  blockedBy?: 'changes' | 'operation' | 'multiple';
 };
 
 /** `time` is in seconds since 1970. */
@@ -359,8 +377,8 @@ export type Branch = {
   time: number;
   /** Set for a branch of a remote, whose `name` leaves the remote out. */
   remote?: string;
-  /** Such as `origin/main`. */
-  upstream?: string;
+  /** A local branch's upstream on a remote. Omitted for no upstream or a local upstream. */
+  upstream?: { remote: string; branch: string };
   /** The folder of the worktree that has it checked out. */
   worktree?: string;
 };

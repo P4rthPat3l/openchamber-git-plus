@@ -2,10 +2,9 @@ import { copyFile, lstat, mkdtemp, rm, stat, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { ChangedFile, CompareAnswer, CompareDiffRequest, CompareFile, CompareRequest, DiffAnswer, FileEntry } from '../contract.ts';
-import { commitOf } from './branches.ts';
 import { FROM_INPUT, nulList } from './changes.ts';
 import { compare, deliverable, isUntracked, readChangedFiles, untrackedDiff } from './diff.ts';
-import { git, runGit, ServiceError } from './git.ts';
+import { commitOf, git, runGit, ServiceError } from './git.ts';
 import { describeUnstaged, readRefs, readStatus } from './state.ts';
 
 export async function readCompare(root: string, { base, filter, limit, open }: CompareRequest): Promise<CompareAnswer> {

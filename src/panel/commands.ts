@@ -262,6 +262,80 @@ export function repoCommands(options: {
     });
   };
 
+  /** Fast-forwards another local branch from the upstream the branch menu showed. */
+  const updateBranch = (repo: Repo, branch: Branch) => {
+    const upstream = branch.upstream;
+    if (!upstream) return;
+    const upstreamName = `${upstream.remote}/${upstream.branch}`;
+    void actions.write(t('sync.action.update'), async () => {
+      const job = await sync.attempt(repo, {
+        action: 'update',
+        branch: branch.name,
+        remote: upstream.remote,
+        upstream: upstream.branch,
+      });
+      const result = job.status === 'done' && !job.isCancelled ? job.update : undefined;
+      if (!result) return;
+      if (result.outcome === 'updated') {
+        const commits = t('count.commit', { count: result.behind });
+        const message = result.worktrees?.[0]
+          ? t('branches.updatedIn', { branch: branch.name, worktree: result.worktrees[0], upstream: upstreamName, commits })
+          : t('branches.updated', { branch: branch.name, upstream: upstreamName, commits });
+        void host.toast({ kind: 'success', message });
+        return;
+      }
+      if (result.outcome === 'up-to-date') {
+        void host.toast({ kind: 'info', message: t('branches.upToDate', { branch: branch.name, upstream: upstreamName }) });
+        return;
+      }
+      if (result.outcome === 'blocked') {
+        const worktree = result.worktrees?.[0] ?? '';
+        const body =
+          result.blockedBy === 'multiple'
+            ? t('branches.blockedMultiple', { branch: branch.name, worktrees: (result.worktrees ?? []).join(', ') })
+            : result.blockedBy === 'operation'
+              ? t('branches.blockedOperation', { branch: branch.name, worktree })
+              : t('branches.blockedChanges', { branch: branch.name, worktree });
+        actions.ask({
+          testId: 'update-blocked-dialog',
+          title: t('branches.blockedTitle', { branch: branch.name }),
+          body,
+          confirmLabel: t('common.close'),
+          hideCancel: true,
+          onConfirm: () => {},
+        });
+        return;
+      }
+      const counts = {
+        branch: branch.name,
+        upstream: upstreamName,
+        ahead: t('count.commit', { count: result.ahead }),
+        behind: t('count.commit', { count: result.behind }),
+      };
+      const body = t('branches.divergedBody', counts);
+      if (result.worktrees && result.worktrees.length > 0) {
+        actions.ask({
+          testId: 'update-diverged-dialog',
+          title: t('branches.divergedTitle', { branch: branch.name, upstream: upstreamName }),
+          body: `${body} ${t('branches.divergedWhere', { worktrees: result.worktrees.join(', ') })}`,
+          confirmLabel: t('common.close'),
+          hideCancel: true,
+          onConfirm: () => {},
+        });
+        return;
+      }
+      actions.ask({
+        testId: 'update-diverged-dialog',
+        title: t('branches.divergedTitle', { branch: branch.name, upstream: upstreamName }),
+        body,
+        confirmLabel: t('branches.switchTo', { branch: branch.name }),
+        hideCancel: true,
+        other: { label: t('common.close'), onPick: () => {} },
+        onConfirm: () => switchTo(repo, branch.name),
+      });
+    });
+  };
+
   const openWeb = async (repo: Repo) => {
     const { root, upstream, remotes } = repo.state;
     try {
@@ -296,5 +370,5 @@ export function repoCommands(options: {
     ];
   };
 
-  return { switchTo, checkout, create, rename, remove, removeRemote, stash, restore, drop, operate, menu, undoEdit, closeEdit };
+  return { switchTo, checkout, create, rename, remove, removeRemote, updateBranch, stash, restore, drop, operate, menu, undoEdit, closeEdit };
 }

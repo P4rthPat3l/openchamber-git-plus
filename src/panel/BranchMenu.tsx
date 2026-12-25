@@ -110,6 +110,7 @@ function BranchActions({ origin, items, onClose }: { origin: HTMLElement; items:
           data-id={item.id}
           data-destructive={item.isDestructive}
           data-testid={item.testId}
+          title={item.label}
           disabled={item.isDisabled}
           onClick={() => {
             onClose();
@@ -192,6 +193,16 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
         onPick: () => choose(() => commands.create(repo, full)),
       },
     ];
+    if (!branch.remote && branch.name !== current && branch.upstream) {
+      const upstream = branch.upstream;
+      items.push({
+        id: 'update',
+        label: t('branches.updateFrom', { upstream: `${upstream.remote}/${upstream.branch}` }),
+        testId: `branch-menu-update-button-${full}`,
+        isDisabled: isBusy || blocked !== undefined,
+        onPick: () => choose(() => commands.updateBranch(repo, branch)),
+      });
+    }
     if (!isCurrent && current !== null) {
       items.push(
         {

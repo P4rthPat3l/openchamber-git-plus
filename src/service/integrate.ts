@@ -1,7 +1,6 @@
 import type { IntegratePreview, IntegratePreviewRequest, IntegrateRequest, Job } from '../contract.ts';
-import { commitOf } from './branches.ts';
 import { emptyTree } from './diff.ts';
-import { git, gitFolder, runGit, ServiceError } from './git.ts';
+import { commitOf, git, gitFolder, runGit, ServiceError } from './git.ts';
 import { startJob } from './jobs.ts';
 import { runToStop } from './operations.ts';
 import { refuseOverwrite, requireHead } from './reset.ts';
