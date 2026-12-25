@@ -23,14 +23,114 @@ type Props = {
   onClose: () => void;
 };
 
+type BranchAction = {
+  id: string;
+  label: string;
+  testId: string;
+  isDisabled?: boolean;
+  isDestructive?: boolean;
+  onPick: () => void;
+};
+
+/** The other actions of one branch, in a popup beside the branch menu. */
+function BranchActions({ origin, items, onClose }: { origin: HTMLElement; items: BranchAction[]; onClose: () => void }) {
+  const popup = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const element = popup.current;
+    if (!element) return;
+    const box = origin.getBoundingClientRect();
+    const width = element.offsetWidth;
+    const height = element.offsetHeight;
+    let left = box.right + 4;
+    let top = box.top;
+    if (left + width > window.innerWidth - 4) {
+      const beside = box.left - width - 4;
+      if (beside >= 4) {
+        left = beside;
+      } else {
+        left = Math.max(4, Math.min(box.left, window.innerWidth - width - 4));
+        top = box.bottom + 4;
+      }
+    }
+    element.style.left = `${left}px`;
+    element.style.top = `${Math.max(4, Math.min(top, window.innerHeight - height - 4))}px`;
+    element.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
+  }, [origin]);
+
+  useEffect(() => {
+    const closeOutside = (event: Event) => {
+      if (!(event.target instanceof Node)) return;
+      if (popup.current?.contains(event.target) || origin.contains(event.target)) return;
+      onClose();
+    };
+    document.addEventListener('pointerdown', closeOutside, true);
+    window.addEventListener('scroll', closeOutside, true);
+    window.addEventListener('resize', onClose);
+    window.addEventListener('blur', onClose);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside, true);
+      window.removeEventListener('scroll', closeOutside, true);
+      window.removeEventListener('resize', onClose);
+      window.removeEventListener('blur', onClose);
+    };
+  }, [origin, onClose]);
+
+  return (
+    <div
+      className="oc-sdk oc-sdk-popup branch-actions"
+      role="menu"
+      data-testid="branch-actions"
+      ref={popup}
+      onContextMenu={(event) => event.preventDefault()}
+      onKeyDown={(event) => {
+        // The branch menu around this popup would otherwise move its own selection.
+        event.stopPropagation();
+        if (event.key === 'Escape' || event.key === 'Tab') {
+          event.preventDefault();
+          onClose();
+          origin.focus({ preventScroll: true });
+          return;
+        }
+        const step = navigationKey(event);
+        if (!step) return;
+        event.preventDefault();
+        const listed = items.map(({ id, isDisabled }) => ({ id, disabled: isDisabled }));
+        const currentId = document.activeElement instanceof HTMLElement ? (document.activeElement.dataset.id ?? null) : null;
+        const next = moveListSelection(listed, currentId, step);
+        popup.current?.querySelector<HTMLElement>(`[data-id="${next}"]`)?.focus();
+      }}
+    >
+      {items.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          role="menuitem"
+          className="oc-sdk-option"
+          data-id={item.id}
+          data-destructive={item.isDestructive}
+          data-testid={item.testId}
+          disabled={item.isDisabled}
+          onClick={() => {
+            onClose();
+            item.onPick();
+          }}
+        >
+          <span className="oc-sdk-option-label">{item.label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** The branches of one repository, with a search box. */
 export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, onClose }: Props) {
   const menu = useRef<HTMLDivElement>(null);
   const [branches, setBranches] = useState<BranchesAnswer>();
   const [failure, setFailure] = useState<string>();
   const [search, setSearch] = useState('');
-  // The branch whose other actions show.
-  const [expanded, setExpanded] = useState<string>();
+  // The branch whose other actions show, and the button they sit beside.
+  const [expanded, setExpanded] = useState<{ branch: Branch; full: string; origin: HTMLElement }>();
   const { root, head } = repo.state;
   const current = head.branch;
   const blocked = blockedBy(repo);
@@ -80,12 +180,74 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
   const shownRemote = remote.slice(0, MAX_SHOWN - shownLocal.length);
   const more = local.length + remote.length - shownLocal.length - shownRemote.length;
 
+  const actionsFor = (branch: Branch, full: string): BranchAction[] => {
+    const isCurrent = !branch.remote && branch.name === current;
+    const elsewhere = !isCurrent && !branch.remote ? branch.worktree : undefined;
+    const items: BranchAction[] = [
+      {
+        id: 'from',
+        label: t('branches.newFrom'),
+        testId: `branch-menu-from-button-${full}`,
+        isDisabled: isBusy || blocked !== undefined,
+        onPick: () => choose(() => commands.create(repo, full)),
+      },
+    ];
+    if (!isCurrent && current !== null) {
+      items.push(
+        {
+          id: 'merge',
+          label: t('branches.mergeInto', { branch: current }),
+          testId: `branch-menu-merge-button-${full}`,
+          isDisabled: isBusy || blocked !== undefined,
+          onPick: () => choose(() => void conflicts.integrate(repo, branch, 'merge')),
+        },
+        {
+          id: 'rebase',
+          label: t('branches.rebaseOnto', { branch: current }),
+          testId: `branch-menu-rebase-button-${full}`,
+          isDisabled: isBusy || blocked !== undefined,
+          onPick: () => choose(() => void conflicts.integrate(repo, branch, 'rebase')),
+        },
+      );
+    }
+    if (branch.remote) {
+      items.push({
+        id: 'delete-remote',
+        label: t('branches.deleteOn', { remote: branch.remote }),
+        testId: `branch-menu-delete-remote-button-${full}`,
+        isDisabled: isBusy,
+        isDestructive: true,
+        onPick: () => choose(() => commands.removeRemote(repo, branch)),
+      });
+    } else {
+      items.push({
+        id: 'rename',
+        label: t('branches.rename'),
+        testId: `branch-menu-rename-button-${full}`,
+        isDisabled: isBusy,
+        onPick: () => choose(() => commands.rename(repo, branch.name)),
+      });
+      if (!isCurrent && !elsewhere) {
+        items.push({
+          id: 'delete',
+          label: t('branches.delete'),
+          testId: `branch-menu-delete-button-${full}`,
+          isDisabled: isBusy,
+          isDestructive: true,
+          onPick: () => choose(() => commands.remove(repo, branch.name)),
+        });
+      }
+    }
+    return items;
+  };
+
   const row = (branch: Branch) => {
     const full = branch.remote ? `${branch.remote}/${branch.name}` : branch.name;
     const isCurrent = !branch.remote && branch.name === current;
     const elsewhere = !isCurrent && !branch.remote ? branch.worktree : undefined;
     // A remote branch with a local one of the same name is reached through that one.
     const isCopied = branch.remote !== undefined && branches?.local.some(({ name }) => name === branch.name);
+    const isExpanded = expanded?.full === full;
     return (
       <li key={full}>
         <div className="branch-row">
@@ -108,81 +270,12 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
           <IconButton
             testId={`branch-menu-more-button-${full}`}
             label={t('branches.actionsFor', { branch: full })}
-            isPressed={expanded === full}
-            onClick={() => setExpanded(expanded === full ? undefined : full)}
+            isPressed={isExpanded}
+            onClick={(event) => setExpanded(isExpanded ? undefined : { branch, full, origin: event.currentTarget })}
           >
             <RiMoreLine />
           </IconButton>
         </div>
-        {expanded === full ? (
-          <div className="branch-actions">
-            <button
-              type="button"
-              className="branch-action"
-              data-testid={`branch-menu-from-button-${full}`}
-              disabled={isBusy || blocked !== undefined}
-              onClick={() => choose(() => commands.create(repo, full))}
-            >
-              {t('branches.newFrom')}
-            </button>
-            {isCurrent || current === null ? null : (
-              <>
-                <button
-                  type="button"
-                  className="branch-action"
-                  data-testid={`branch-menu-merge-button-${full}`}
-                  disabled={isBusy || blocked !== undefined}
-                  onClick={() => choose(() => void conflicts.integrate(repo, branch, 'merge'))}
-                >
-                  {t('branches.mergeInto', { branch: current })}
-                </button>
-                <button
-                  type="button"
-                  className="branch-action"
-                  data-testid={`branch-menu-rebase-button-${full}`}
-                  disabled={isBusy || blocked !== undefined}
-                  onClick={() => choose(() => void conflicts.integrate(repo, branch, 'rebase'))}
-                >
-                  {t('branches.rebaseOnto', { branch: current })}
-                </button>
-              </>
-            )}
-            {branch.remote ? (
-              <button
-                type="button"
-                className="branch-action branch-danger"
-                data-testid={`branch-menu-delete-remote-button-${full}`}
-                disabled={isBusy}
-                onClick={() => choose(() => commands.removeRemote(repo, branch))}
-              >
-                {t('branches.deleteOn', { remote: branch.remote })}
-              </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="branch-action"
-                  data-testid={`branch-menu-rename-button-${full}`}
-                  disabled={isBusy}
-                  onClick={() => choose(() => commands.rename(repo, branch.name))}
-                >
-                  {t('branches.rename')}
-                </button>
-                {isCurrent || elsewhere ? null : (
-                  <button
-                    type="button"
-                    className="branch-action branch-danger"
-                    data-testid={`branch-menu-delete-button-${full}`}
-                    disabled={isBusy}
-                    onClick={() => choose(() => commands.remove(repo, branch.name))}
-                  >
-                    {t('branches.delete')}
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        ) : null}
       </li>
     );
   };
@@ -248,6 +341,14 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
           ) : null}
         </div>
       )}
+      {expanded ? (
+        <BranchActions
+          key={expanded.full}
+          origin={expanded.origin}
+          items={actionsFor(expanded.branch, expanded.full)}
+          onClose={() => setExpanded(undefined)}
+        />
+      ) : null}
     </div>
   );
 }

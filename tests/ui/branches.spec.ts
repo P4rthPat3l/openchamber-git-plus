@@ -95,6 +95,22 @@ test('checks out a remote branch, and deletes one on the remote after asking', a
   await expect.poll(() => git(remote, 'branch', '--list', 'old')).toBe('');
 });
 
+test('branch actions open in a popup that leaves the list in place', async ({ page }) => {
+  const repo = twoBranches();
+  await open(page, repo);
+
+  await openMenu(page);
+  const row = await item(page, 'main').boundingBox();
+  await more(page, 'side');
+  await expect(page.getByTestId('branch-actions')).toBeVisible();
+  expect(await item(page, 'main').boundingBox()).toEqual(row);
+
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('branch-actions')).toHaveCount(0);
+  await expect(page.getByTestId('branch-menu')).toBeVisible();
+  await expect(page.getByTestId('branch-menu-more-button-side')).toBeFocused();
+});
+
 test('a branch held by another worktree says where it is', async ({ page }) => {
   const repo = twoBranches();
   const tree = join(temporaryFolder(), 'side-tree');

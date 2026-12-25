@@ -679,6 +679,10 @@ button.oc-sdk-btn.icon-button[aria-pressed='true'] {
   right: calc(100% + 4px);
 }
 
+.branch-row .icon-button[aria-pressed='true']::after {
+  display: none;
+}
+
 /* Above a row's button, where a tooltip covers no other button and never grows the list's scroll area. */
 .row-actions .icon-button::after {
   top: auto;
@@ -2255,22 +2259,27 @@ button.line-pick:focus-visible {
   overflow-wrap: anywhere;
 }
 
-#root .context-menu {
+#root :is(.context-menu, .branch-actions) {
   z-index: 50;
   /* A low dock is not as tall as the longest menu. */
   max-height: calc(100vh - 8px);
   overflow-y: auto;
 }
 
-#root .context-menu .oc-sdk-option[data-destructive='true'] {
+#root .branch-actions {
+  width: max-content;
+  max-width: min(calc(320rem / 14), calc(100vw - 8px));
+}
+
+#root :is(.context-menu, .branch-actions) .oc-sdk-option[data-destructive='true'] {
   color: var(--oc-error-text);
 }
 
-#root .context-menu .oc-sdk-option:is(:hover, :focus-visible):not(:disabled) {
+#root :is(.context-menu, .branch-actions) .oc-sdk-option:is(:hover, :focus-visible):not(:disabled) {
   background-color: var(--oc-hover);
 }
 
-#root .context-menu .oc-sdk-option[data-destructive='true']:is(:hover, :focus-visible):not(:disabled) {
+#root :is(.context-menu, .branch-actions) .oc-sdk-option[data-destructive='true']:is(:hover, :focus-visible):not(:disabled) {
   background-color: color-mix(in srgb, var(--oc-error) 12%, transparent);
 }
 
@@ -2447,28 +2456,6 @@ button.line-pick:focus-visible {
 
 .branch-blocked {
   color: var(--oc-warning-text);
-}
-
-.branch-actions {
-  display: flex;
-  flex-direction: column;
-  padding: 0 0 calc(4rem / 14) calc(28rem / 14);
-}
-
-.branch-action {
-  padding: calc(3rem / 14) calc(8rem / 14);
-  border-radius: 6px;
-  color: var(--oc-fg);
-  font-size: var(--text-meta);
-}
-
-.branch-action:not(:disabled):hover {
-  background: var(--oc-hover);
-}
-
-.branch-danger,
-.branch-danger:not(:disabled):hover {
-  color: var(--oc-error-text);
 }
 
 /* Banners and the running job */
