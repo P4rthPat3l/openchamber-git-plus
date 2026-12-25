@@ -167,10 +167,12 @@ export function App({ host }: { host: Host }) {
     0,
   );
   useEffect(() => {
+    // OpenChamber clears the badge when the panel opens, so send the count again on every state change, not only
+    // when the number changes. An edit to a file that was already changed keeps the same count.
     host.setBadge(changedCount || null).catch((error) =>
       host.toast({ kind: 'error', message: t('toast.couldNotShowBadge', { message: toFailure(error).message }) }),
     );
-  }, [host, changedCount]);
+  }, [host, changedCount, repos]);
 
   const fetched = repos.filter(({ state }) => state.remotes.length > 0);
   const autoFetch = useAutoFetch(host, fetched.map(({ state }) => state.root), isVisible);

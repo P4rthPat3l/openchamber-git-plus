@@ -815,6 +815,22 @@ test('the rail icon counts each changed file once and clears when none is left',
   await expect.poll(badge).toBe(null);
 });
 
+test('the rail icon comes back after it is cleared when an already changed file is edited again', async ({ page }) => {
+  const folder = folderOfRepositories();
+  await open(page, folder);
+  const badge = () => page.evaluate(() => window.harness.badge);
+  await expect.poll(badge).toBe(3);
+
+  // OpenChamber clears the count when the panel opens, while the panel keeps running in the background.
+  await page.evaluate(() => {
+    window.harness.badge = null;
+  });
+  // Editing a file that is already changed leaves the count at 3.
+  write(join(folder, 'web'), 'app.ts', "export const name = 'web edited again';\n");
+
+  await expect.poll(badge).toBe(3);
+});
+
 test('groups several repositories by staging or by repository, and keeps the choice', async ({ page }) => {
   const folder = folderOfRepositories();
   await open(page, folder);

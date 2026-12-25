@@ -17,6 +17,7 @@
 - Picking a remote branch that you already have locally switches to your local branch.
 - A file with one conflict no longer repeats its choices above it, and Apply is called Save and stage.
 - Typing right after you tick Amend last commit can no longer be replaced by the last commit's message.
+- The rail badge count comes back after the panel opens when an edit leaves the number of changed files the same.
 
 ## 1.0.0
 
