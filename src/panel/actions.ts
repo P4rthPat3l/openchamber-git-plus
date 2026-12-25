@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import type { ErrorCode, Group, Job } from '../contract.ts';
 import { isDiscardable, type ListFile } from './changes/rows.ts';
 import type { Question } from './Dialog.tsx';
+import { t } from './i18n.ts';
 import { waitForJob } from './jobs.ts';
 import { post, postPaths, randomId, toFailure, type Host, type ServiceFailure } from './service.ts';
 
@@ -13,12 +14,12 @@ export type RunningJob = { root: string; id: string; kind: Job['kind'] };
 
 export type Actions = ReturnType<typeof useActions>;
 
-const AGENT_WARNING = 'An agent is working in this folder and may be using these files.';
 
 /** A renamed file takes both of its paths along. */
 export const pathsOf = (files: ListFile[]) => files.flatMap(({ path, origPath }) => (origPath ? [origPath, path] : [path]));
 const countOf = (targets: Target[]) => targets.reduce((sum, { files }) => sum + files.length, 0);
-export const fileCountLabel = (count: number) => `${count.toLocaleString('en-US')} ${count === 1 ? 'file' : 'files'}`;
+export const fileCountLabel = (count: number) => t('count.file', { count });
+const AGENT_WARNING = () => t('actions.agentWarning');
 
 /** Everything that changes a repository goes through here, one at a time. */
 export function useActions(
@@ -46,7 +47,7 @@ export function useActions(
   const isWriting = useRef(false);
 
   const report = (what: string, failure: ServiceFailure) =>
-    host.toast({ kind: 'error', message: `Could not ${what}: ${failure.output?.trim() || failure.message}` });
+    host.toast({ kind: 'error', message: t('errors.couldNot', { what, message: failure.output?.trim() || failure.message }) });
 
   /** Runs a write and rereads the repository, whatever happened. A failure in `handled` is left to the caller. */
   const write = async (what: string, run: () => Promise<unknown>, handled: (ErrorCode | 'UNREACHABLE')[] = []) => {
@@ -97,7 +98,7 @@ export function useActions(
   /** What changes files under a running agent asks first. */
   const guard = (title: string, run: () => void) => {
     if (!isAgentGuarded) return run();
-    ask({ testId: 'agent-dialog', title, body: AGENT_WARNING, confirmLabel: 'Continue', onConfirm: run });
+    ask({ testId: 'agent-dialog', title, body: AGENT_WARNING(), confirmLabel: t('common.continue'), onConfirm: run });
   };
 
   /** Starts a job and waits for it, showing it meanwhile. Call it inside `write`. */
@@ -122,13 +123,12 @@ export function useActions(
   /** The group button. Under a filter it says how many files it is about to touch. */
   const moveAll = (group: Group, targets: Target[], isFiltered: boolean) => {
     if (!isFiltered) return void move(group, targets);
-    const verb = group === 'staged' ? 'Unstage' : 'Stage';
     const count = fileCountLabel(countOf(targets));
     ask({
       testId: 'filter-dialog',
-      title: `${verb} ${count}?`,
-      body: `Only the ${count} matching your filter will be ${verb.toLowerCase()}d.`,
-      confirmLabel: verb,
+      title: t(group === 'staged' ? 'actions.filter.unstageTitle' : 'actions.filter.stageTitle', { count }),
+      body: t(group === 'staged' ? 'actions.filter.unstageBody' : 'actions.filter.stageBody', { count }),
+      confirmLabel: group === 'staged' ? t('changes.action.unstage') : t('changes.action.stage'),
       onConfirm: () => void move(group, targets),
     });
   };
@@ -137,8 +137,8 @@ export function useActions(
     ask({
       testId: 'discard-dialog',
       title,
-      body: isAgentGuarded ? `${body} ${AGENT_WARNING}` : body,
-      confirmLabel: 'Discard',
+      body: isAgentGuarded ? `${body} ${AGENT_WARNING()}` : body,
+      confirmLabel: t('changes.action.discard'),
       isDestructive: true,
       onConfirm,
     });
@@ -159,13 +159,13 @@ export function useActions(
     let body: string;
     if (files.length === 1) {
       const path = named(firstTarget.root, first.path);
-      body = deleted ? `${path} will be deleted from disk.` : `Your changes to ${path} will be lost.`;
+      body = deleted ? t('actions.discard.deleteOne', { path }) : t('actions.discard.loseOne', { path });
     } else {
       const names = [...new Set(targets.map(({ root }) => repoName(root)).filter((name): name is string => Boolean(name)))];
-      body = `Your changes to ${fileCountLabel(files.length)}${names.length > 0 ? ` in ${names.join(', ')}` : ''} will be lost.`;
-      if (deleted) body += ` ${deleted.toLocaleString('en-US')} of them ${deleted === 1 ? 'is new and is' : 'are new and are'} deleted from disk.`;
+      body = t(names.length > 0 ? 'actions.discard.loseManyRepos' : 'actions.discard.loseMany', { files: fileCountLabel(files.length), repos: names.join(', ') });
+      if (deleted) body += ` ${t(deleted === 1 ? 'actions.discard.deletedOne' : 'actions.discard.deletedMany', { count: deleted })}`;
     }
-    askDiscard(files.length === 1 ? 'Discard changes?' : `Discard changes to ${fileCountLabel(files.length)}?`, body, () => {
+    askDiscard(files.length === 1 ? t('actions.discard.titleOne') : t('actions.discard.titleMany', { files: fileCountLabel(files.length) }), body, () => {
       void write('discard', async () => {
         for (const target of targets) await postPaths(host, '/discard', target.root, pathsOf(target.files));
       });
@@ -176,15 +176,15 @@ export function useActions(
   /** `what` names the part of the file, such as `this block` or `2 lines`. */
   const discardPart = (root: string, path: string, what: string, onConfirm: () => void) => {
     if (!isAgentGuarded) return onConfirm();
-    askDiscard(`Discard ${what}?`, `These changes in ${named(root, path)} will be removed.`, onConfirm);
+    askDiscard(t('actions.discard.partTitle', { what }), t('actions.discard.partBody', { path: named(root, path) }), onConfirm);
   };
 
   const ignore = (root: string, path: string) => write(`ignore ${path}`, () => post(host, '/ignore', { repo: root, path }));
   const copy = (text: string) =>
-    host.writeClipboard(text).catch((error) => host.toast({ kind: 'error', message: `Could not copy: ${toFailure(error).message}` }));
+    host.writeClipboard(text).catch((error) => host.toast({ kind: 'error', message: t('errors.couldNotCopy', { message: toFailure(error).message }) }));
   const attach = (text: string) =>
     host.compose({ text, mode: 'append' }).catch((error) =>
-      host.toast({ kind: 'error', message: `Could not attach to the chat: ${toFailure(error).message}` }),
+      host.toast({ kind: 'error', message: t('errors.couldNotAttach', { message: toFailure(error).message }) }),
     );
 
   return {
@@ -196,7 +196,7 @@ export function useActions(
     job,
     runJob,
     /** The warning a question carries while an agent is at work. */
-    warning: isAgentGuarded ? ` ${AGENT_WARNING}` : '',
+    warning: isAgentGuarded ? ` ${AGENT_WARNING()}` : '',
     write,
     report,
     move,

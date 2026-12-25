@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { t } from '../i18n.ts';
 import { toFailure, type Host } from '../service.ts';
 
 const WRITE_DELAY_MS = 300;
@@ -26,7 +27,7 @@ export function useDraft(host: Host, folder: string | null) {
         // Text typed while the draft was loading wins.
         if (typed.current !== key && typeof stored === 'string') setDraft({ key, text: stored });
       },
-      (error) => host.toast({ kind: 'error', message: `Could not read your draft: ${toFailure(error).message}` }),
+      (error) => host.toast({ kind: 'error', message: t('toast.couldNotReadDraft', { message: toFailure(error).message }) }),
     );
     return () => pending.current?.write();
   }, [host, key]);
@@ -45,7 +46,7 @@ export function useDraft(host: Host, folder: string | null) {
       window.clearTimeout(pending.current?.timer);
       pending.current = undefined;
       host.storage.set(key, next).catch((error) =>
-        host.toast({ kind: 'error', message: `Could not save your draft: ${toFailure(error).message}` }),
+        host.toast({ kind: 'error', message: t('toast.couldNotSaveDraft', { message: toFailure(error).message }) }),
       );
     };
     pending.current = { key, write, timer: window.setTimeout(write, WRITE_DELAY_MS) };

@@ -19,6 +19,7 @@ import {
   type TabsProps,
 } from '@openchamber/sdk/ui';
 import { useLayoutEffect, useRef, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
+import { t } from './i18n.ts';
 import { toFailure, type Host } from './service.ts';
 
 /** Mounts an SDK control once, then passes new props to it. */
@@ -60,7 +61,7 @@ export function Banner({ testId, ...props }: BannerProps & TestId) {
 
 export function CopyButton({ host, testId, label, text }: { host: Host; testId: string; label: string; text: string }) {
   const copy = () =>
-    host.writeClipboard(text).catch((error) => host.toast({ kind: 'error', message: `Could not copy: ${toFailure(error).message}` }));
+    host.writeClipboard(text).catch((error) => host.toast({ kind: 'error', message: t('errors.couldNotCopy', { message: toFailure(error).message }) }));
   return <Button testId={testId} label={label} variant="outline" size="sm" onClick={() => void copy()} />;
 }
 

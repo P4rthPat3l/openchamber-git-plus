@@ -2,6 +2,7 @@ import type { Branch, Operation, Stash, WebAnswer } from '../contract.ts';
 import { pathsOf, type Actions } from './actions.ts';
 import { isActionable, type ListFile, type Repo } from './changes/rows.ts';
 import { fileList, output } from './details.tsx';
+import { t, type PanelKey } from './i18n.ts';
 import { post, postPaths, toFailure, type Host } from './service.ts';
 import type { Sync } from './sync.ts';
 import type { ViewName } from './ViewTabs.tsx';
@@ -9,31 +10,32 @@ import type { ViewName } from './ViewTabs.tsx';
 export type Commands = ReturnType<typeof repoCommands>;
 export type RepoMenuItem = { id: string; startsGroup?: boolean; label: string; isDisabled: boolean; onPick: () => void };
 
-const OPERATION_NAMES: Record<Operation['kind'], string> = {
-  merge: 'Merge',
-  rebase: 'Rebase',
-  am: 'Patch series',
-  'cherry-pick': 'Cherry-pick',
-  revert: 'Revert',
-  stash: 'Stash',
+const OPERATION_KEYS: Record<Operation['kind'], PanelKey> = {
+  merge: 'operation.merge',
+  rebase: 'operation.rebase',
+  am: 'operation.am',
+  'cherry-pick': 'operation.cherry-pick',
+  revert: 'operation.revert',
+  stash: 'operation.stash',
 };
-export const operationName = (kind: Operation['kind']) => OPERATION_NAMES[kind];
+export const operationKey = (kind: Operation['kind']) => OPERATION_KEYS[kind];
+const operationName = (kind: Operation['kind']) => t(OPERATION_KEYS[kind]);
 
-/** The button that finishes what is stopped. */
-export const FINISH_LABELS: Record<Operation['kind'], string> = {
-  merge: 'Commit merge',
-  rebase: 'Continue rebase',
-  am: 'Continue',
-  'cherry-pick': 'Continue cherry-pick',
-  revert: 'Commit revert',
-  stash: 'Commit',
+const FINISH_KEYS: Record<Operation['kind'], PanelKey> = {
+  merge: 'banner.continue.merge',
+  rebase: 'banner.continue.rebase',
+  am: 'banner.continue.am',
+  'cherry-pick': 'banner.continue.cherry-pick',
+  revert: 'banner.continue.revert',
+  stash: 'banner.continue.stash',
 };
+export const finishKey = (kind: Operation['kind']) => FINISH_KEYS[kind];
 
 /** Why switching, syncing and stashing wait, or nothing when they can run. */
 export function blockedBy({ state }: Repo): string | undefined {
   if (!state.operation) return undefined;
-  if (state.operation.kind === 'stash') return 'Resolve the conflicts first.';
-  return `Finish or abort the ${operationName(state.operation.kind).toLowerCase()} first.`;
+  if (state.operation.kind === 'stash') return t('blocked.resolveConflicts');
+  return t('blocked.finishOperation', { operation: operationName(state.operation.kind).toLocaleLowerCase() });
 }
 
 /** What can be done to one repository: its branches, stashes and a stopped operation. */
@@ -47,7 +49,7 @@ export function repoCommands(options: {
   isMulti: boolean;
 }) {
   const { host, actions, sync, draft, clearDraft, isMulti } = options;
-  const inRepo = (repo: Repo) => (isMulti ? ` in ${repo.name}` : '');
+  const inRepo = (repo: Repo) => (isMulti ? t('operation.inRepo', { name: repo.name }) : '');
   const change = (repo: Repo, what: string, body: Record<string, unknown>) =>
     actions.write(what, () => post(host, '/branch', { repo: repo.state.root, ...body }));
 
@@ -65,10 +67,10 @@ export function repoCommands(options: {
       } else if (job.error) {
         actions.ask({
           testId: 'switch-error-dialog',
-          title: `Could not commit${inRepo(repo)}`,
-          body: `${job.error.message}. ${staged.length + unstaged.length} changed files stay where they are.`,
+          title: t('commands.switchError.title', { repo: inRepo(repo) }),
+          body: t('commands.switchError.body', { message: job.error.message, count: staged.length + unstaged.length }),
           details: output(job.error.output),
-          confirmLabel: 'Close',
+          confirmLabel: t('common.close'),
           onConfirm: () => {},
         });
       }
@@ -85,15 +87,15 @@ export function repoCommands(options: {
       if (failed?.code !== 'WOULD_OVERWRITE') return;
       actions.ask({
         testId: 'overwrite-dialog',
-        title: `Changes are in the way of ${name}`,
-        body: 'Switching would overwrite these files. Stash them, or commit everything with the message in the commit box.',
+        title: t('commands.overwrite.title', { name }),
+        body: t('commands.overwrite.body'),
         details: fileList(failed.output?.split('\n') ?? []),
-        confirmLabel: 'Stash and switch',
+        confirmLabel: t('commands.overwrite.confirm'),
         onConfirm: () => void send(true),
-        other: { label: 'Commit and switch', isDisabled: !draft.trim(), onPick: () => void commitAndSwitch(repo, body) },
+        other: { label: t('commands.overwrite.other'), isDisabled: !draft.trim(), onPick: () => void commitAndSwitch(repo, body) },
       });
     };
-    actions.guard(`Switch${isMulti ? ` ${repo.name}` : ''} to ${name}?`, () => void send(false));
+    actions.guard(t('commands.switch.guard', { repo: isMulti ? ` ${repo.name}` : '', name }), () => void send(false));
   };
 
   const switchTo = (repo: Repo, name: string, remote?: string) => move(repo, name, { action: 'switch', name, remote });
@@ -101,26 +103,26 @@ export function repoCommands(options: {
 
   const editUndo = (repo: Repo, what: string, isDismissed?: boolean) =>
     void actions.write(what, () => post(host, '/cleanup/undo', { repo: repo.state.root, id: repo.state.cleanup?.id, isDismissed }));
-  const undoEdit = (repo: Repo) => actions.guard(`Undo the edit of commits${inRepo(repo)}?`, () => editUndo(repo, 'undo the edit'));
+  const undoEdit = (repo: Repo) => actions.guard(t('commands.undoEdit.guard', { repo: inRepo(repo) }), () => editUndo(repo, 'undo the edit'));
   const closeEdit = (repo: Repo) => editUndo(repo, 'close the message', true);
 
   const create = (repo: Repo, from?: string, fromLabel = from) =>
     actions.ask({
       testId: 'create-branch-dialog',
-      title: `New branch${inRepo(repo)}`,
-      body: `It starts at ${fromLabel ?? repo.state.head.branch ?? 'the current commit'} and is checked out.${actions.warning}`,
-      fields: [{ id: 'name', label: 'Branch name', value: '' }],
-      confirmLabel: 'Create branch',
+      title: t('commands.create.title', { repo: inRepo(repo) }),
+      body: t('commands.create.body', { from: fromLabel ?? repo.state.head.branch ?? t('commands.create.currentCommit'), warning: actions.warning }),
+      fields: [{ id: 'name', label: t('commands.create.field'), value: '' }],
+      confirmLabel: t('commands.create.confirm'),
       onConfirm: ({ name = '' }) => void change(repo, 'create the branch', { action: 'create', name: name.trim(), from }),
     });
 
   const rename = (repo: Repo, name: string) =>
     actions.ask({
       testId: 'rename-branch-dialog',
-      title: `Rename ${name}`,
-      body: `${isMulti ? `In ${repo.name}. ` : ''}A branch on a remote keeps its name.`,
-      fields: [{ id: 'to', label: 'New name', value: name }],
-      confirmLabel: 'Rename',
+      title: t('commands.rename.title', { name }),
+      body: t('commands.rename.body', { repo: isMulti ? t('commands.rename.inRepo', { name: repo.name }) : '' }),
+      fields: [{ id: 'to', label: t('commands.rename.field'), value: name }],
+      confirmLabel: t('branches.rename'),
       onConfirm: ({ to = '' }) => void change(repo, `rename ${name}`, { action: 'rename', name, to: to.trim() }),
     });
 
@@ -135,18 +137,18 @@ export function repoCommands(options: {
       const count = Number(failed.output);
       actions.ask({
         testId: 'unmerged-dialog',
-        title: `Delete ${name} and lose its commits?`,
-        body: `${count.toLocaleString('en-US')} ${count === 1 ? 'commit is' : 'commits are'} on no other branch.`,
-        confirmLabel: 'Delete anyway',
+        title: t('commands.delete.unmerged.title', { name }),
+        body: t('commands.delete.unmerged.body', { count }),
+        confirmLabel: t('commands.delete.unmerged.confirm'),
         isDestructive: true,
         onConfirm: () => void send(true),
       });
     };
     actions.ask({
       testId: 'delete-branch-dialog',
-      title: `Delete ${name}?`,
-      body: `The local branch is removed${isMulti ? ` from ${repo.name}` : ''}.`,
-      confirmLabel: 'Delete',
+      title: t('commands.delete.title', { name }),
+      body: t('commands.delete.body', { repo: isMulti ? t('commands.delete.fromRepo', { name: repo.name }) : '' }),
+      confirmLabel: t('branches.delete'),
       isDestructive: true,
       onConfirm: () => void send(false),
     });
@@ -155,9 +157,9 @@ export function repoCommands(options: {
   const removeRemote = (repo: Repo, { name, oid, remote = '' }: Branch) =>
     actions.ask({
       testId: 'delete-remote-dialog',
-      title: `Delete ${name} on ${remote}?`,
-      body: `The branch is removed from the remote ${remote}, for everyone who uses it.`,
-      confirmLabel: 'Delete on remote',
+      title: t('commands.deleteRemote.title', { name, remote }),
+      body: t('commands.deleteRemote.body', { remote }),
+      confirmLabel: t('commands.deleteRemote.confirm'),
       isDestructive: true,
       onConfirm: () => void sync.run(repo, { action: 'delete-remote', remote, target: name, remoteOid: oid }),
     });
@@ -167,13 +169,13 @@ export function repoCommands(options: {
     const filePath = file && isMulti ? `${repo.name}/${file.path}` : file?.path;
     return actions.ask({
       testId: 'stash-dialog',
-      title: filePath ? `Stash ${filePath}` : `Stash changes${inRepo(repo)}`,
-      body: `The changes are put away and can be restored from Stashes.${actions.warning}`,
+      title: filePath ? t('commands.stash.titleFile', { path: filePath }) : t('commands.stash.title', { repo: inRepo(repo) }),
+      body: t('commands.stash.body', { warning: actions.warning }),
       fields: [
-        { id: 'message', label: 'Message', value: '', isOptional: true },
-        ...(file ? [] : [{ id: 'untracked', label: 'Include untracked files', value: 'true', isToggle: true }]),
+        { id: 'message', label: t('common.message'), value: '', isOptional: true },
+        ...(file ? [] : [{ id: 'untracked', label: t('commands.stash.untracked'), value: 'true', isToggle: true }]),
       ],
-      confirmLabel: 'Stash',
+      confirmLabel: t('commands.stash.confirm'),
       onConfirm: ({ message, untracked }) =>
         void actions.write('stash', () =>
           post(host, '/stash', {
@@ -189,7 +191,7 @@ export function repoCommands(options: {
 
   /** Applies or pops. Conflicts are an outcome to report, and the stash then stays. */
   const restore = (repo: Repo, { oid }: Stash, action: 'apply' | 'pop') =>
-    actions.guard(action === 'pop' ? 'Apply and delete this stash?' : 'Apply this stash?', () => {
+    actions.guard(t(action === 'pop' ? 'commands.restore.popGuard' : 'commands.restore.applyGuard'), () => {
       void (async () => {
         const failed = await actions.write(
           `${action} the stash`,
@@ -197,10 +199,10 @@ export function repoCommands(options: {
           ['CONFLICTED', 'UNSTAGED'],
         );
         if (failed?.code === 'CONFLICTED') {
-          await host.toast({ kind: 'info', message: 'The stash was applied with conflicts. It stays in the list.' });
+          await host.toast({ kind: 'info', message: t('commands.stash.conflictsToast') });
         }
         if (failed?.code === 'UNSTAGED') {
-          await host.toast({ kind: 'info', message: 'The files are back, but what was staged could not be restored. The stash stays in the list.' });
+          await host.toast({ kind: 'info', message: t('commands.stash.unstagedToast') });
         }
       })();
     });
@@ -208,9 +210,9 @@ export function repoCommands(options: {
   const drop = (repo: Repo, { oid, message }: Stash) =>
     actions.ask({
       testId: 'drop-stash-dialog',
-      title: 'Delete this stash?',
-      body: `“${message}” is deleted and cannot be restored here.`,
-      confirmLabel: 'Delete stash',
+      title: t('commands.drop.title'),
+      body: t('commands.drop.body', { message }),
+      confirmLabel: t('commands.drop.confirm'),
       isDestructive: true,
       onConfirm: () => void actions.write('delete the stash', () => post(host, '/stash', { repo: repo.state.root, action: 'drop', oid })),
     });
@@ -226,23 +228,23 @@ export function repoCommands(options: {
         if (job.status !== 'failed' || !job.error) return;
         actions.ask({
           testId: 'operation-error-dialog',
-          title: `Could not ${action}${inRepo(repo)}`,
+          title: t('commands.operationError.title', { action: t(`action.${action}`), repo: inRepo(repo) }),
           body: job.error.message,
           details: output(job.error.output),
-          confirmLabel: 'Close',
+          confirmLabel: t('common.close'),
           onConfirm: () => {},
         });
       });
-    if (action === 'continue') return actions.guard(`Continue${inRepo(repo)}?`, run);
+    if (action === 'continue') return actions.guard(t('commands.continue.guard', { repo: inRepo(repo) }), run);
     // Clearing a rebase that never began loses nothing, so there is nothing to warn of.
-    if (operation.isUnstarted) return actions.guard(`Abort the rebase${inRepo(repo)}?`, run);
-    const name = operationName(operation.kind).toLowerCase();
+    if (operation.isUnstarted) return actions.guard(t('commands.abort.unstartedGuard', { repo: inRepo(repo) }), run);
+    const name = operationName(operation.kind).toLocaleLowerCase();
     if (action === 'skip') {
       return actions.ask({
         testId: 'skip-dialog',
-        title: `Skip this commit of the ${name}?`,
-        body: `${operation.stopped ? `“${operation.stopped.subject}”: its` : 'Its'} changes are left out, and conflict resolutions for it are lost.${actions.warning}`,
-        confirmLabel: 'Skip',
+        title: t('commands.skip.title', { name }),
+        body: t('commands.skip.body', { warning: actions.warning, subject: operation.stopped ? t('commands.skip.subject', { subject: operation.stopped.subject }) : '' }),
+        confirmLabel: t('banner.skip'),
         isDestructive: true,
         onConfirm: run,
       });
@@ -251,10 +253,10 @@ export function repoCommands(options: {
     const edited = new Set([...conflicted, ...staged, ...unstaged.filter(({ status }) => status !== '?')].map(({ path }) => path));
     actions.ask({
       testId: 'abort-dialog',
-      title: `Abort the ${name}${inRepo(repo)}?`,
-      body: `The repository returns to how it was before. ${edited.size > 0 ? 'Uncommitted changes to these files can be lost.' : ''}${actions.warning}`,
+      title: t('commands.abort.title', { name, repo: inRepo(repo) }),
+      body: t(edited.size > 0 ? 'commands.abort.bodyDirty' : 'commands.abort.body', { warning: actions.warning }),
       details: edited.size > 0 ? fileList([...edited]) : undefined,
-      confirmLabel: 'Abort',
+      confirmLabel: t('banner.abort'),
       isDestructive: true,
       onConfirm: run,
     });
@@ -277,20 +279,20 @@ export function repoCommands(options: {
     const isStopped = isBlocked || repo.state.operation !== null;
     const item = (id: string, label: string, isDisabled: boolean, onPick: () => void) => ({ id, label, isDisabled, onPick });
     return [
-      item('pull', 'Pull', isStopped || !upstream, () => sync.pull(repo, 'pull')),
-      item('pull-rebase', 'Pull with rebase', isStopped || !upstream, () => sync.pull(repo, 'pull-rebase')),
-      item('push', upstream ? 'Push' : 'Publish', isStopped || !head.branch, () => sync.push(repo)),
-      item('push-to', 'Push to…', isStopped || !head.branch, () => sync.pushTo(repo)),
-      item('fetch', 'Fetch all remotes', isBlocked || remotes.length === 0, () => void sync.run(repo, { action: 'fetch' })),
-      { ...item('stash', 'Stash changes…', isStopped || staged.length + unstaged.length === 0, () => stash(repo)), startsGroup: true },
+      item('pull', t('repo.menu.pull'), isStopped || !upstream, () => sync.pull(repo, 'pull')),
+      item('pull-rebase', t('repo.menu.pullRebase'), isStopped || !upstream, () => sync.pull(repo, 'pull-rebase')),
+      item('push', upstream ? t('repo.menu.push') : t('header.publish'), isStopped || !head.branch, () => sync.push(repo)),
+      item('push-to', t('repo.menu.pushTo'), isStopped || !head.branch, () => sync.pushTo(repo)),
+      item('fetch', t('repo.menu.fetchAll'), isBlocked || remotes.length === 0, () => void sync.run(repo, { action: 'fetch' })),
+      { ...item('stash', t('repo.menu.stash'), isStopped || staged.length + unstaged.length === 0, () => stash(repo)), startsGroup: true },
       ...(hasTabs
         ? []
         : [
-            item('history', 'History', false, () => options.openView(repo.state.root, 'history')),
-            item('stashes', 'Stashes', false, () => options.openView(repo.state.root, 'stashes')),
-            item('branch', 'Compare', false, () => options.openView(repo.state.root, 'branch')),
+            item('history', t('tabs.history'), false, () => options.openView(repo.state.root, 'history')),
+            item('stashes', t('tabs.stashes'), false, () => options.openView(repo.state.root, 'stashes')),
+            item('branch', t('tabs.compare'), false, () => options.openView(repo.state.root, 'branch')),
           ]),
-      item('web', 'Open repository on web', remotes.length === 0, () => void openWeb(repo)),
+      item('web', t('repo.menu.openWeb'), remotes.length === 0, () => void openWeb(repo)),
     ];
   };
 

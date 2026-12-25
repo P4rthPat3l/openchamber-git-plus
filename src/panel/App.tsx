@@ -34,6 +34,8 @@ import { CommitPane } from './history/CommitPane.tsx';
 import { HistoryList } from './history/HistoryList.tsx';
 import { BranchRow, FolderName, FolderSync } from './Header.tsx';
 import { FileIconSprite, ThemeMode } from './icons/FileIcon.tsx';
+import { normalizeLocale } from '../i18n/locale.ts';
+import { setPanelLocale, useI18n } from './i18n.ts';
 import { Button, Empty, IconButton, Menu, SearchField, Select, Spinner, TextButton, useMatches } from './kit.tsx';
 import { baseName, nameIn } from './paths.ts';
 import { useIsVisible, useRepoState } from './polling.ts';
@@ -79,6 +81,7 @@ function toLayout(stored: unknown): Layout {
 }
 
 export function App({ host }: { host: Host }) {
+  const { t } = useI18n();
   // `undefined` until the host says which folder is open.
   const [hostFolder, setHostFolder] = useState<string | null>();
   const [themeMode, setThemeMode] = useState<HostThemeMode>('dark');
@@ -124,17 +127,19 @@ export function App({ host }: { host: Host }) {
     () =>
       host.onReady((context) => {
         applyHostReady(context, document.documentElement);
+        setPanelLocale(normalizeLocale(context.locale));
         setThemeMode(context.theme.mode);
         setHostFolder(context.directory);
       }),
     [host],
   );
   useEffect(() => host.onDirectory(setHostFolder), [host]);
+  useEffect(() => host.onLocale?.((locale) => setPanelLocale(normalizeLocale(locale))), [host]);
   useEffect(() => {
     // Without a stored view the defaults apply.
     host.storage.get('view').then(
       (stored) => setLayout(toLayout(stored)),
-      (error) => host.toast({ kind: 'error', message: `Could not read your view settings: ${toFailure(error).message}` }),
+      (error) => host.toast({ kind: 'error', message: t('toast.couldNotReadSettings', { message: toFailure(error).message }) }),
     );
   }, [host]);
 
@@ -163,7 +168,7 @@ export function App({ host }: { host: Host }) {
   );
   useEffect(() => {
     host.setBadge(changedCount || null).catch((error) =>
-      host.toast({ kind: 'error', message: `Could not show the number of changed files: ${toFailure(error).message}` }),
+      host.toast({ kind: 'error', message: t('toast.couldNotShowBadge', { message: toFailure(error).message }) }),
     );
   }, [host, changedCount]);
 
@@ -211,9 +216,9 @@ export function App({ host }: { host: Host }) {
     if (!commitEdit || isApplying || !hasEdits(commitEdit)) return close();
     actions.ask({
       testId: 'leave-edit-dialog',
-      title: 'Discard your edits?',
-      body: 'No commit has been changed yet.',
-      confirmLabel: 'Discard edits',
+      title: t('commit.discardEdits.title'),
+      body: t('commit.discardEdits.body'),
+      confirmLabel: t('commit.discardEdits.confirm'),
       isDestructive: true,
       onConfirm: close,
     });
@@ -246,7 +251,7 @@ export function App({ host }: { host: Host }) {
       });
     } catch (error) {
       if (place.current !== from) return;
-      await host.toast({ kind: 'error', message: `Could not open commit ${oid.slice(0, 7)}: ${toFailure(error).message}` });
+      await host.toast({ kind: 'error', message: t('toast.couldNotOpenCommit', { oid: oid.slice(0, 7), message: toFailure(error).message }) });
     }
   };
   // The line that was activated is gone with its view, so the focus moves to the commit it opened.
@@ -297,7 +302,7 @@ export function App({ host }: { host: Host }) {
     const changed = { ...layout, ...next };
     setLayout(changed);
     host.storage.set('view', changed).catch((error) =>
-      host.toast({ kind: 'error', message: `Could not save your view settings: ${toFailure(error).message}` }),
+      host.toast({ kind: 'error', message: t('toast.couldNotSaveSettings', { message: toFailure(error).message }) }),
     );
   };
 
@@ -309,7 +314,7 @@ export function App({ host }: { host: Host }) {
     } catch (error) {
       const { code, message, output } = toFailure(error);
       if (code === 'NEEDS_CONFIRM' && output) setNested({ folder: target, parent: output });
-      else await host.toast({ kind: 'error', message: `Could not initialize ${target}: ${output ?? message}` });
+      else await host.toast({ kind: 'error', message: t('toast.couldNotInitialize', { target, message: output ?? message }) });
     }
   };
 
@@ -555,25 +560,25 @@ export function App({ host }: { host: Host }) {
   const menuRepo = repo ? repos[0] : isMulti && view !== 'changes' ? viewed : undefined;
   const menuItems = hasList
     ? [
-        { id: 'refresh', label: 'Refresh' },
+        { id: 'refresh', label: t('common.refresh') },
         { separator: true as const },
         ...(isMulti
           ? [
-              choice('group-staging', 'Group by staging', layout.grouping === 'staging'),
-              choice('group-repository', 'Group by repository', layout.grouping === 'repository'),
+              choice('group-staging', t('menu.groupStaging'), layout.grouping === 'staging'),
+              choice('group-repository', t('menu.groupRepository'), layout.grouping === 'repository'),
               { separator: true as const },
             ]
           : []),
-        choice('list', 'View as list', !isTree),
-        choice('tree', 'View as tree', isTree),
+        choice('list', t('menu.viewList'), !isTree),
+        choice('tree', t('menu.viewTree'), isTree),
         { separator: true as const },
-        choice('path', 'Sort by path', layout.sort === 'path'),
-        choice('status', 'Sort by status', layout.sort === 'status'),
+        choice('path', t('menu.sortPath'), layout.sort === 'path'),
+        choice('status', t('menu.sortStatus'), layout.sort === 'status'),
         { separator: true as const },
-        choice('auto-fetch', 'Fetch every 10 minutes', autoFetch.isOn),
-        ...pausedItem('sign-in', 'Paused: sign-in failed'),
-        ...pausedItem('too-long', 'Paused: fetch took too long'),
-        ...(repo && repo.folder !== repo.root ? [{ separator: true as const }, { id: 'init', label: 'Initialize repository' }] : []),
+        choice('auto-fetch', t('menu.autoFetch'), autoFetch.isOn),
+        ...pausedItem('sign-in', t('menu.pausedSignIn')),
+        ...pausedItem('too-long', t('menu.pausedTooLong')),
+        ...(repo && repo.folder !== repo.root ? [{ separator: true as const }, { id: 'init', label: t('states.notRepo.initialize') }] : []),
         ...(menuRepo
           ? [
               { separator: true as const },
@@ -584,7 +589,7 @@ export function App({ host }: { host: Host }) {
             ]
           : []),
         { separator: true as const },
-        { id: 'shortcuts', label: 'Keyboard shortcuts' },
+        { id: 'shortcuts', label: t('shortcuts.title') },
       ]
     : [];
 
@@ -612,9 +617,9 @@ export function App({ host }: { host: Host }) {
                 <span className="header-repo">
                   <Select
                     testId="view-repo-select"
-                    label={`Repository: ${viewed.name}`}
+                    label={t('header.repositoryLabel', { name: viewed.name })}
                     value={viewed.state.root}
-                    options={repos.map(({ name, state }) => ({ id: state.root, label: name, hint: state.head.branch ?? 'detached' }))}
+                    options={repos.map(({ name, state }) => ({ id: state.root, label: name, hint: state.head.branch ?? t('header.detached') }))}
                     onChange={(root) => openView(root, view)}
                   />
                 </span>
@@ -635,7 +640,7 @@ export function App({ host }: { host: Host }) {
             {hasList && view === 'changes' ? (
               <IconButton
                 testId="changes-filter-button"
-                label="Filter files"
+                label={t('changes.filter.button')}
                 isPressed={showsFilter}
                 onClick={() => (isFilterOpen ? closeFilter() : setFilterOpen(true))}
               >
@@ -643,14 +648,14 @@ export function App({ host }: { host: Host }) {
               </IconButton>
             ) : null}
             {menuItems.length ? null : (
-              <IconButton testId="header-refresh-button" label="Refresh" onClick={refresh}>
+              <IconButton testId="header-refresh-button" label={t('common.refresh')} onClick={refresh}>
                 <RiRefreshLine />
               </IconButton>
             )}
             {menuItems.length ? (
               <Menu
                 testId="header-menu"
-                ariaLabel="More actions"
+                ariaLabel={t('menu.moreActions')}
                 label="⋯"
                 variant="ghost"
                 size="sm"
@@ -706,13 +711,13 @@ export function App({ host }: { host: Host }) {
                 testId="changes-filter"
                 value={filter}
                 onChange={setFilter}
-                placeholder={`Filter ${fileCount.toLocaleString('en-US')} files`}
+                placeholder={t('changes.filter', { count: fileCount })}
                 autofocus={isFilterOpen}
               />
               {/* Without a match the list says so itself. */}
               {filter && matches > 0 ? (
                 <p className="filter-note" data-testid="changes-match-count">
-                  {matches.toLocaleString('en-US')} {matches === 1 ? 'file matches' : 'files match'}
+                  {t('changes.matchCount', { count: matches })}
                 </p>
               ) : null}
             </div>
@@ -721,14 +726,14 @@ export function App({ host }: { host: Host }) {
           {hasList && agent.isRunning ? (
             <p className="agent-note" data-testid="agent-banner" role="status">
               <span className="agent-dot" aria-hidden="true" />
-              An agent is working here. Discard asks first.
+              {t('agent.working')}
             </p>
           ) : null}
 
           {/* A narrow diff covers the sidebar, and shows them itself. */}
           {hasList && !isCovered ? <div className="banners">{banners}</div> : null}
 
-          {isSlow && hasList ? <div className="progress" data-testid="repo-refreshing" role="status" aria-label="Refreshing status…" /> : null}
+          {isSlow && hasList ? <div className="progress" data-testid="repo-refreshing" role="status" aria-label={t('changes.refreshing')} /> : null}
           <div className="content">
             {viewed && view === 'stashes' ? (
               <StashList
@@ -780,7 +785,7 @@ export function App({ host }: { host: Host }) {
                   <>
                     <Resizer
                       testId="commit-details-resizer"
-                      label="Resize commit details"
+                      label={t('resizer.commitDetails')}
                       axis="y"
                       onDrag={setDraggedDetails}
                       onResize={(height) => {
@@ -803,7 +808,7 @@ export function App({ host }: { host: Host }) {
                   {changeRows.length > 0 && stagedRows.length > 0 ? (
                     <Resizer
                       testId="staged-resizer"
-                      label="Resize staged changes"
+                      label={t('resizer.stagedChanges')}
                       axis="y"
                       onDrag={setDraggedStaged}
                       onResize={(stagedHeight) => {
@@ -816,45 +821,45 @@ export function App({ host }: { host: Host }) {
                 </>
               )
             ) : hasList && filter && fileCount > 0 ? (
-              <Empty testId="changes-no-match" icon={<RiSearchLine />} title={`No files match “${filter}”`} body="Try a different file name, or clear the search to see all changes.">
-                <Button testId="changes-clear-search-button" label="Clear search" variant="outline" size="sm" onClick={() => setFilter('')} />
+              <Empty testId="changes-no-match" icon={<RiSearchLine />} title={t('changes.noMatch', { filter })} body={t('changes.noMatch.body')}>
+                <Button testId="changes-clear-search-button" label={t('changes.clearSearch')} variant="outline" size="sm" onClick={() => setFilter('')} />
               </Empty>
             ) : hasList ? (
               <Empty
                 testId="changes-clean"
                 icon={<RiGitCommitLine className="empty-icon-large" />}
-                title={isStopped ? 'Nothing left to change' : 'Nothing to commit'}
-                body={isStopped ? 'Every conflict is settled. Finish below.' : 'Every change is committed.'}
+                title={isStopped ? t('changes.clean.titleStopped') : t('changes.clean.title')}
+                body={isStopped ? t('changes.clean.bodyStopped') : t('changes.clean.body')}
               >
                 {cleanRepo ? (
                   <>
                     {behind > 0 ? (
                       <TextButton testId="changes-clean-pull-button" isPrimary disabled={isBusy || blockedBy(cleanRepo) !== undefined} onClick={() => sync.pull(cleanRepo, 'pull')}>
                         <RiArrowDownLine />
-                        Pull {behind === 1 ? '1 commit' : `${behind} commits`}
+                        {t('changes.clean.pull', { commits: t('count.commit', { count: behind }) })}
                       </TextButton>
                     ) : null}
                     {ahead > 0 ? (
                       <TextButton testId="changes-clean-push-button" isPrimary={behind === 0} disabled={isBusy || blockedBy(cleanRepo) !== undefined} onClick={() => sync.push(cleanRepo)}>
                         <RiArrowUpLine />
-                        Push {ahead === 1 ? '1 commit' : `${ahead} commits`}
+                        {t('changes.clean.push', { commits: t('count.commit', { count: ahead }) })}
                       </TextButton>
                     ) : null}
                     {behind + ahead === 0 && cleanRepo.state.remotes.length > 0 ? (
-                      <Button testId="changes-clean-fetch-button" label="Fetch" variant="outline" size="sm" disabled={isBusy} onClick={() => void sync.run(cleanRepo, { action: 'fetch' })} />
+                      <Button testId="changes-clean-fetch-button" label={t('header.fetch')} variant="outline" size="sm" disabled={isBusy} onClick={() => void sync.run(cleanRepo, { action: 'fetch' })} />
                     ) : null}
                   </>
                 ) : null}
               </Empty>
             ) : hostFolder === null ? (
-              <Empty testId="repo-no-folder" icon={<RiFolderLine />} title="Open a project or chat to see its changes." />
+              <Empty testId="repo-no-folder" icon={<RiFolderLine />} title={t('changes.noFolder.title')} />
             ) : answer ? (
               <NoRepository host={host} answer={answer} onRefresh={refresh} onInitialize={() => folder && void initialize(folder, false)} />
             ) : failure ? (
               <Failure host={host} failure={failure} onRetry={refresh} />
             ) : (
               <div className="loading" data-testid="repo-loading">
-                <Spinner testId="repo-spinner" label="Loading changes…" />
+                <Spinner testId="repo-spinner" label={t('changes.loading')} />
               </div>
             )}
           </div>
@@ -887,7 +892,7 @@ export function App({ host }: { host: Host }) {
         {isSplit ? (
           <Resizer
             testId="list-resizer"
-            label="Resize file list"
+            label={t('resizer.fileList')}
             axis="x"
             onDrag={setDraggedWidth}
             onResize={(width) => {
@@ -930,7 +935,7 @@ export function App({ host }: { host: Host }) {
             ) : commitPane ? (
               isCommitBeside ? null : commitPane
             ) : view === 'history' ? (
-              <Empty testId="commit-none" icon={<RiGitCommitLine />} title="Select a commit to view its changes" />
+              <Empty testId="commit-none" icon={<RiGitCommitLine />} title={t('commit.selectCommit')} />
             ) : conflicted ? (
               <ConflictPane
                 key={`${conflicted.repo.state.root}:${conflicted.operation.id}:${conflicted.entry.path}`}
@@ -971,10 +976,10 @@ export function App({ host }: { host: Host }) {
         {shortcutsAt ? (
           <Dialog
             testId="shortcuts-dialog"
-            title="Keyboard shortcuts"
-            body="Keys for the focused list, diff, menu or commit box."
+            title={t('shortcuts.title')}
+            body={t('shortcuts.body')}
             details={<ShortcutList />}
-            confirmLabel="Close"
+            confirmLabel={t('common.close')}
             hideCancel
             onConfirm={() => setShortcutsAt(undefined)}
             onCancel={() => setShortcutsAt(undefined)}
@@ -990,9 +995,9 @@ export function App({ host }: { host: Host }) {
         {isAsking ? (
           <Dialog
             testId="init-dialog"
-            title="Initialize repository?"
-            body={`This folder sits inside another repository at ${nested.parent}.`}
-            confirmLabel="Initialize anyway"
+            title={t('init.title')}
+            body={t('init.body', { parent: nested.parent })}
+            confirmLabel={t('init.confirm')}
             onConfirm={() => void initialize(nested.folder, true)}
             onCancel={() => setNested(undefined)}
           />

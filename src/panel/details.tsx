@@ -1,12 +1,18 @@
 // The longer parts of a dialog.
 import type { CommitLine } from '../contract.ts';
 import { ago } from './history/labels.tsx';
+import { useI18n } from './i18n.ts';
 
 export function output(text: string) {
+  return <OutputDetails text={text} />;
+}
+
+function OutputDetails({ text }: { text: string }) {
+  const { t } = useI18n();
   if (!text) return null;
   return (
     <details className="git-output">
-      <summary data-testid="dialog-output-toggle">What Git said</summary>
+      <summary data-testid="dialog-output-toggle">{t('details.gitSaid')}</summary>
       <pre className="detail dialog-list" data-testid="dialog-output">
         {text}
       </pre>
@@ -36,7 +42,8 @@ export function fileList(files: string[]) {
   );
 }
 
-export function commitList(commits: CommitLine[], total: number) {
+function CommitList({ commits, total }: { commits: CommitLine[]; total: number }) {
+  const { t } = useI18n();
   if (commits.length === 0) return null;
   return (
     <ul className="dialog-list" data-testid="dialog-commits">
@@ -48,7 +55,11 @@ export function commitList(commits: CommitLine[], total: number) {
           </span>
         </li>
       ))}
-      {total > commits.length ? <li className="muted">{(total - commits.length).toLocaleString('en-US')} more</li> : null}
+      {total > commits.length ? <li className="muted">{t('details.more', { count: total - commits.length })}</li> : null}
     </ul>
   );
+}
+
+export function commitList(commits: CommitLine[], total: number) {
+  return <CommitList commits={commits} total={total} />;
 }

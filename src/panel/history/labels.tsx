@@ -1,4 +1,6 @@
 import type { Ref } from '../../contract.ts';
+import { INTL_LOCALES } from '../../i18n/locale.ts';
+import { getPanelLocale, t } from '../i18n.ts';
 import type { GraphRow } from './graph.ts';
 
 const LANE = 12;
@@ -64,11 +66,11 @@ export function RefChips({ refs, max }: { refs: Ref[]; max: number }) {
 /** Such as now, 5m, 3h, 2d, and the date after a month. */
 export function ago(time: number): string {
   const minutes = Math.max(0, Math.floor((Date.now() / 1000 - time) / 60));
-  if (minutes === 0) return 'now';
-  if (minutes < 60) return `${minutes}m`;
-  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`;
-  if (minutes < 30 * 24 * 60) return `${Math.floor(minutes / 60 / 24)}d`;
-  return new Date(time * 1000).toLocaleDateString();
+  if (minutes === 0) return t('history.now');
+  if (minutes < 60) return t('history.minutes', { count: minutes });
+  if (minutes < 24 * 60) return t('history.hours', { count: Math.floor(minutes / 60) });
+  if (minutes < 30 * 24 * 60) return t('history.days', { count: Math.floor(minutes / 60 / 24) });
+  return new Date(time * 1000).toLocaleDateString(INTL_LOCALES[getPanelLocale()]);
 }
 
 /** The heading a commit stands under. Older ones share a month, as a heading for each day would double the list. */
@@ -76,10 +78,10 @@ export function dayLabel(time: number): string {
   const date = new Date(time * 1000);
   const start = new Date();
   start.setHours(0, 0, 0, 0);
-  if (date >= start) return 'Today';
+  if (date >= start) return t('history.today');
   start.setDate(start.getDate() - 1);
-  if (date >= start) return 'Yesterday';
+  if (date >= start) return t('history.yesterday');
   start.setDate(start.getDate() - 5);
-  if (date >= start) return 'Last 7 days';
-  return date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  if (date >= start) return t('history.last7Days');
+  return date.toLocaleDateString(INTL_LOCALES[getPanelLocale()], { month: 'long', year: 'numeric' });
 }

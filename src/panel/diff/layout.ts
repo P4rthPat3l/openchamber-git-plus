@@ -1,4 +1,5 @@
 import type { BlockRequest, DiffRow } from '../../contract.ts';
+import { t } from '../i18n.ts';
 
 const CONTEXT = 3;
 
@@ -19,7 +20,7 @@ export function unifiedLines(rows: DiffRow[]): UnifiedLine[] {
     let end = start;
     while (shown[end]) end += 1;
     const hidden = start - hiddenFrom;
-    if (hidden > 0) lines.push({ kind: 'hidden', text: `${hidden.toLocaleString('en-US')} unmodified ${hidden === 1 ? 'line' : 'lines'}` });
+    if (hidden > 0) lines.push({ kind: 'hidden', text: t('diff.hiddenLines', { count: hidden }) });
     for (const row of rows.slice(start, end)) lines.push({ kind: 'row', row });
     hiddenFrom = end;
     start = shown.indexOf(true, end);

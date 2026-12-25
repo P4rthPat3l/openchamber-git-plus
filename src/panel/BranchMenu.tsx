@@ -5,6 +5,7 @@ import type { Branch, BranchesAnswer } from '../contract.ts';
 import type { Repo } from './changes/rows.ts';
 import type { Conflicts } from './conflicts/commands.ts';
 import { blockedBy, type Commands } from './commands.ts';
+import { t } from './i18n.ts';
 import { IconButton, SearchField, Spinner } from './kit.tsx';
 import { post, toFailure, type Host } from './service.ts';
 
@@ -94,19 +95,19 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
             data-branch
             data-testid={`branch-menu-item-${full}`}
             aria-current={isCurrent}
-            title={elsewhere ? `Checked out in ${elsewhere}` : (blocked ?? full)}
+            title={elsewhere ? t('branches.checkedOutIn', { worktree: elsewhere }) : (blocked ?? full)}
             disabled={isBusy || isCurrent || elsewhere !== undefined || blocked !== undefined || (isCopied && branch.name === current)}
             onClick={() => choose(() => commands.switchTo(repo, branch.name, isCopied ? undefined : branch.remote))}
           >
             <span className="branch-check">{isCurrent ? <RiCheckLine /> : null}</span>
             <span className="branch-label">
               <span className="path-name">{full}</span>
-              {elsewhere ? <span className="branch-note muted">in {elsewhere}</span> : null}
+              {elsewhere ? <span className="branch-note muted">{t('branches.in', { worktree: elsewhere })}</span> : null}
             </span>
           </button>
           <IconButton
             testId={`branch-menu-more-button-${full}`}
-            label={`Actions for ${full}`}
+            label={t('branches.actionsFor', { branch: full })}
             isPressed={expanded === full}
             onClick={() => setExpanded(expanded === full ? undefined : full)}
           >
@@ -122,7 +123,7 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
               disabled={isBusy || blocked !== undefined}
               onClick={() => choose(() => commands.create(repo, full))}
             >
-              New branch from here
+              {t('branches.newFrom')}
             </button>
             {isCurrent || current === null ? null : (
               <>
@@ -133,7 +134,7 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
                   disabled={isBusy || blocked !== undefined}
                   onClick={() => choose(() => void conflicts.integrate(repo, branch, 'merge'))}
                 >
-                  Merge into {current}
+                  {t('branches.mergeInto', { branch: current })}
                 </button>
                 <button
                   type="button"
@@ -142,7 +143,7 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
                   disabled={isBusy || blocked !== undefined}
                   onClick={() => choose(() => void conflicts.integrate(repo, branch, 'rebase'))}
                 >
-                  Rebase {current} onto it
+                  {t('branches.rebaseOnto', { branch: current })}
                 </button>
               </>
             )}
@@ -154,7 +155,7 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
                 disabled={isBusy}
                 onClick={() => choose(() => commands.removeRemote(repo, branch))}
               >
-                Delete on {branch.remote}
+                {t('branches.deleteOn', { remote: branch.remote })}
               </button>
             ) : (
               <>
@@ -165,7 +166,7 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
                   disabled={isBusy}
                   onClick={() => choose(() => commands.rename(repo, branch.name))}
                 >
-                  Rename
+                  {t('branches.rename')}
                 </button>
                 {isCurrent || elsewhere ? null : (
                   <button
@@ -175,7 +176,7 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
                     disabled={isBusy}
                     onClick={() => choose(() => commands.remove(repo, branch.name))}
                   >
-                    Delete
+                    {t('branches.delete')}
                   </button>
                 )}
               </>
@@ -190,7 +191,7 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
     <div
       className="oc-sdk oc-sdk-popup branch-menu"
       role="dialog"
-      aria-label={`Branches of ${repo.name}`}
+      aria-label={t('branches.aria', { name: repo.name })}
       data-testid="branch-menu"
       ref={menu}
       onKeyDown={(event) => {
@@ -212,8 +213,8 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
     >
       <SearchField
         testId="branch-menu-search"
-        label="Search branches"
-        placeholder="Search branches…"
+        label={t('branches.search')}
+        placeholder={t('branches.searchPlaceholder')}
         value={search}
         onChange={setSearch}
       />
@@ -225,24 +226,24 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
         disabled={isBusy || blocked !== undefined}
         onClick={() => choose(() => commands.create(repo))}
       >
-        <RiAddLine /> New branch…
+        <RiAddLine /> {t('branches.new')}
       </button>
       {failure ? (
         <p className="branch-note" data-testid="branch-menu-error">
           {failure}
         </p>
       ) : !branches ? (
-        <Spinner testId="branch-menu-spinner" label="Loading branches…" />
+        <Spinner testId="branch-menu-spinner" label={t('branches.loading')} />
       ) : (
         <div className="branch-list">
-          {shownLocal.length > 0 ? <h4>Local branches</h4> : null}
+          {shownLocal.length > 0 ? <h4>{t('branches.local')}</h4> : null}
           <ul>{shownLocal.map(row)}</ul>
-          {shownRemote.length > 0 ? <h4>Remote branches</h4> : null}
+          {shownRemote.length > 0 ? <h4>{t('branches.remote')}</h4> : null}
           <ul>{shownRemote.map(row)}</ul>
-          {local.length + remote.length === 0 ? <p className="branch-note muted">No branches found.</p> : null}
+          {local.length + remote.length === 0 ? <p className="branch-note muted">{t('branches.none')}</p> : null}
           {more > 0 ? (
             <p className="branch-note muted" data-testid="branch-menu-more">
-              {more.toLocaleString('en-US')} more branches. Refine your search.
+              {t('branches.more', { count: more })}
             </p>
           ) : null}
         </div>

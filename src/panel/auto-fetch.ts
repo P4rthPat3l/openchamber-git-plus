@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { t } from './i18n.ts';
 import { post, toFailure, type Host } from './service.ts';
 
 // The service decides when a repository is due, so asking often only bounds how late it can be.
@@ -42,7 +43,7 @@ export function useAutoFetch(host: Host, roots: string[], isVisible: boolean): {
     const next = !isOn;
     setIsOn(next);
     host.storage.set(KEY, next).catch((error) =>
-      host.toast({ kind: 'error', message: `Could not save Fetch every 10 minutes: ${toFailure(error).message}` }),
+      host.toast({ kind: 'error', message: t('toast.couldNotSaveAutoFetch', { message: toFailure(error).message }) }),
     );
     // Ticking it again also ends a pause, and fetches now.
     if (next) requestAutoFetch(host, roots, true);

@@ -1,6 +1,7 @@
 import { RiCheckLine } from '@remixicon/react';
 import { useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import type { ConflictBlock, DiffRow } from '../../contract.ts';
+import { t } from '../i18n.ts';
 import { Code, tokensOf, useChangeNav, useRows, useTextWidth, type ChangeNav } from '../diff/DiffView.tsx';
 import { highlightRows } from '../diff/highlight.ts';
 import { changeStarts } from '../diff/layout.ts';
@@ -151,7 +152,7 @@ export function ConflictView(props: {
     const number = index + 1;
     const choice = choices[index];
     const typed = typeof choice === 'object' ? choice : undefined;
-    const name = `Conflict ${number} of ${answer.conflicts?.length}`;
+    const name = t('conflicts.blockName', { number, total: answer.conflicts?.length ?? 0 });
     const edit = () => {
       if (typed) return;
       const places = chosenLines(block, typeof choice === 'string' ? choice : 'both');
@@ -173,10 +174,10 @@ export function ConflictView(props: {
       <div className="conflict-column" data-chosen={choice === side || choice === 'both'} data-testid={`conflict-${side}-side-${number}`}>
         <p className="conflict-column-head">
           <span title={side === 'current' ? props.current : props.incoming}>
-            {side === 'current' ? `Current · ${props.current}` : `Incoming · ${props.incoming}`}
+            {side === 'current' ? t('conflicts.currentSide', { branch: props.current }) : t('conflicts.incomingSide', { branch: props.incoming })}
           </span>
         </p>
-        {sideLines(block, side).length ? codeLines(sideLines(block, side)) : <p className="conflict-nothing">No lines</p>}
+        {sideLines(block, side).length ? codeLines(sideLines(block, side)) : <p className="conflict-nothing">{t('conflicts.noLines')}</p>}
       </div>
     );
     let result: ReactNode;
@@ -186,7 +187,7 @@ export function ConflictView(props: {
           <textarea
             className="conflict-text"
             data-testid={`conflict-textarea-${number}`}
-            aria-label={`Result of ${name.toLowerCase()}`}
+            aria-label={t('conflicts.resultOf', { name })}
             value={typed.text}
             rows={typed.text.split('\n').length}
             wrap={isWrapped ? 'soft' : 'off'}
@@ -198,14 +199,14 @@ export function ConflictView(props: {
             }}
             onChange={(event) => onChoose(index, { ...typed, text: event.target.value })}
           />
-          {typed.text ? null : <p className="conflict-nothing">Empty, so this conflict leaves nothing.</p>}
+          {typed.text ? null : <p className="conflict-nothing">{t('conflicts.emptyResult')}</p>}
         </>
       );
     } else if (typeof choice === 'string') {
       const places = chosenLines(block, choice);
-      result = places.length ? codeLines(places) : <p className="conflict-nothing">Nothing. This conflict leaves no lines.</p>;
+      result = places.length ? codeLines(places) : <p className="conflict-nothing">{t('conflicts.noResultLines')}</p>;
     } else {
-      result = <p className="conflict-unsettled">Not chosen yet</p>;
+      result = <p className="conflict-unsettled">{t('conflicts.notChosen')}</p>;
     }
     return (
       <section className="conflict-block" aria-label={name} data-testid={`conflict-block-${number}`}>
@@ -214,31 +215,31 @@ export function ConflictView(props: {
           <span
             className="conflict-picks"
             role="group"
-            aria-label={`Result of ${name.toLowerCase()}`}
+            aria-label={t('conflicts.resultOf', { name })}
             ref={(element) => {
               if (!element || index !== 0 || !focusFirst.current) return;
               focusFirst.current = false;
               element.querySelector('button')?.focus();
             }}
           >
-            {pick('current', 'Current', `Use the lines of ${props.current}`)}
-            {pick('incoming', 'Incoming', `Use the lines of ${props.incoming}`)}
-            {pick('both', 'Both', `Use both, ${props.current} first`)}
+            {pick('current', t('conflicts.current'), t('conflicts.useLines', { branch: props.current }))}
+            {pick('incoming', t('conflicts.incoming'), t('conflicts.useLines', { branch: props.incoming }))}
+            {pick('both', t('conflicts.both'), t('conflicts.useBoth', { branch: props.current }))}
             <TextButton
               testId={`conflict-edit-button-${number}`}
-              title={isUtf8 ? 'Type the result' : 'This file is not UTF-8, so text cannot be typed here'}
+              title={isUtf8 ? t('conflicts.typeResult') : t('conflicts.notUtf8')}
               disabled={!isUtf8}
               isPressed={Boolean(typed)}
               onClick={edit}
             >
               {typed ? <RiCheckLine /> : null}
-              Edit
+              {t('conflicts.edit')}
             </TextButton>
           </span>
         </div>
         {block.base === undefined ? null : (
           <div className="conflict-original" data-testid={`conflict-original-${number}`}>
-            <p className="conflict-column-head">Original</p>
+            <p className="conflict-column-head">{t('conflicts.original')}</p>
             {codeLines(between(block.base, block.middle))}
           </div>
         )}
@@ -246,7 +247,7 @@ export function ConflictView(props: {
           {column('current')}
           <div className="conflict-column" data-settled={choice !== undefined} data-testid={`conflict-result-${number}`}>
             <p className="conflict-column-head">
-              <span>Result</span>
+              <span>{t('conflicts.result')}</span>
               {typed ? (
                 <button
                   type="button"
@@ -258,7 +259,7 @@ export function ConflictView(props: {
                     onChoose(index, typed.before);
                   }}
                 >
-                  Cancel edit
+                  {t('conflicts.cancelEdit')}
                 </button>
               ) : null}
             </p>

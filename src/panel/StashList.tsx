@@ -7,6 +7,7 @@ import { blockedBy, type Commands } from './commands.ts';
 import { ContextMenu, type MenuAt } from './ContextMenu.tsx';
 import { FileIcon } from './icons/FileIcon.tsx';
 import { ago } from './history/labels.tsx';
+import { t } from './i18n.ts';
 import { Button, Empty, IconButton, Spinner } from './kit.tsx';
 import { post, toFailure, type Host } from './service.ts';
 
@@ -15,7 +16,7 @@ export type StashPick = { root: string; oid: string; file: StashFile };
 /** Git names a stash `On main: message`, or `WIP on main: 1a2b3c4 subject` where no message was given. */
 function splitMessage(message: string): { branch: string; text: string } {
   const [, wip, branch = '', text = message] = /^(WIP on|On) ([^:]+): (.*)$/.exec(message) ?? [];
-  return { branch, text: wip === 'WIP on' ? `Work after ${text.replace(/^\w+ /, '')}` : text };
+  return { branch, text: wip === 'WIP on' ? t('stash.workAfter', { text: text.replace(/^\w+ /, '') }) : text };
 }
 
 /** The stashes of one repository, newest first. It stands where the change list stands. */
@@ -55,7 +56,7 @@ export function StashList(props: {
       const files = await post<StashFile[]>(host, '/stash/files', { repo: root, oid });
       setOpen((current) => (current?.oid === oid ? { oid, files } : current));
     } catch (error) {
-      await host.toast({ kind: 'error', message: `Could not read the stash: ${toFailure(error).message}` });
+      await host.toast({ kind: 'error', message: t('toast.cannotReadStash', { message: toFailure(error).message }) });
     }
   };
 
@@ -69,21 +70,21 @@ export function StashList(props: {
         {
           id: 'apply',
           testId: `stash-apply-button-${index}`,
-          label: 'Apply and keep stash',
+          label: t('stash.menu.applyKeep'),
           isDisabled: isBlocked,
           onPick: () => commands.restore(repo, stash, 'apply'),
         },
         {
           id: 'pop',
           testId: `stash-pop-button-${index}`,
-          label: 'Apply and delete stash',
+          label: t('stash.menu.applyDelete'),
           isDisabled: isBlocked,
           onPick: () => commands.restore(repo, stash, 'pop'),
         },
         {
           id: 'drop',
           testId: `stash-drop-button-${index}`,
-          label: 'Delete stash…',
+          label: t('stash.menu.delete'),
           startsGroup: true,
           isDisabled: isBusy,
           isDestructive: true,
@@ -100,11 +101,11 @@ export function StashList(props: {
           {failure}
         </p>
       ) : !stashes ? (
-        <Spinner testId="stash-spinner" label="Loading stashes…" />
+        <Spinner testId="stash-spinner" label={t('stash.loading')} />
       ) : stashes.length === 0 ? (
-        <Empty testId="stash-empty" icon={<RiArchiveLine />} title="No stashes" body="Stash your changes to put them away and bring them back later.">
+        <Empty testId="stash-empty" icon={<RiArchiveLine />} title={t('stash.emptyTitle')} body={t('stash.emptyBody')}>
           {repo.state.staged.length + repo.state.unstaged.length > 0 ? (
-            <Button testId="stash-empty-stash-button" label="Stash changes…" variant="outline" size="sm" disabled={isBusy || blocked !== undefined} onClick={() => commands.stash(repo)} />
+            <Button testId="stash-empty-stash-button" label={t('stash.emptyStash')} variant="outline" size="sm" disabled={isBusy || blocked !== undefined} onClick={() => commands.stash(repo)} />
           ) : null}
         </Empty>
       ) : (
@@ -141,7 +142,7 @@ export function StashList(props: {
                 <span className="row-actions">
                   <IconButton
                     testId={`stash-menu-button-${index}`}
-                    label="Stash actions"
+                    label={t('stash.actions')}
                     onClick={(event) => {
                       const box = event.currentTarget.getBoundingClientRect();
                       openMenu(stash, index, box.left, box.bottom + 4, event.currentTarget);
@@ -169,7 +170,7 @@ export function StashList(props: {
                         <DiffCount additions={file.additions} deletions={file.deletions} />
                       </button>
                     </li>
-                  )) ?? <Spinner testId="stash-files-spinner" label="Loading files…" />}
+                  )) ?? <Spinner testId="stash-files-spinner" label={t('stash.loadingFiles')} />}
                 </ul>
               ) : null}
             </li>

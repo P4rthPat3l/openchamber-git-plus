@@ -20,6 +20,7 @@ import type { Actions } from '../actions.ts';
 import { DiffCount, PathLabel, StatusLetter } from '../changes/labels.tsx';
 import { isActionable, isDiscardable, type ListFile } from '../changes/rows.ts';
 import { FileIcon } from '../icons/FileIcon.tsx';
+import { formatNumber, t, type PanelKey } from '../i18n.ts';
 import { Banner, Button, Empty, IconButton, Spinner, TextButton } from '../kit.tsx';
 import { fileSize } from '../paths.ts';
 import { isTooLong, post, toFailure, type Host, type ServiceFailure } from '../service.ts';
@@ -105,7 +106,7 @@ export function DiffPane(props: Props) {
     return (
       <div className="pane" data-testid="diff-pane">
         {props.banners}
-        {props.hasNoFiles ? null : <Empty testId="diff-empty" icon={<RiFileCodeLine />} title="Select a file to view its changes" />}
+        {props.hasNoFiles ? null : <Empty testId="diff-empty" icon={<RiFileCodeLine />} title={t('diff.selectFile')} />}
       </div>
     );
   }
@@ -130,12 +131,12 @@ function useHasSplitRoom() {
   return { ref, hasRoom };
 }
 
-const BACK_LABELS: Record<Shown['group'], string> = {
-  unstaged: 'Back to changes',
-  staged: 'Back to changes',
-  stash: 'Back to stashes',
-  commit: 'Back to commit',
-  branch: 'Back to compare',
+const BACK_LABELS: Record<Shown['group'], PanelKey> = {
+  unstaged: 'diff.back.changes',
+  staged: 'diff.back.changes',
+  stash: 'diff.back.stashes',
+  commit: 'diff.back.commit',
+  branch: 'diff.back.compare',
 };
 
 function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onWrap, isSpaceHidden, onHideSpace, divider, onOpenCommit, onBack, ...props }: Props & { shown: Shown }) {
@@ -215,8 +216,8 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
   const SideBySide = isWrapped ? WrappedSplitView : ConnectedView;
 
   const copyPath = () =>
-    host.writeClipboard(file.path).catch((error) => host.toast({ kind: 'error', message: `Could not copy ${file.path}: ${toFailure(error).message}` }));
-  const copyButton = <Button testId="diff-copy-path-button" label="Copy path" variant="outline" size="sm" onClick={() => void copyPath()} />;
+    host.writeClipboard(file.path).catch((error) => host.toast({ kind: 'error', message: t('diff.copyPathError', { path: file.path, message: toFailure(error).message }) }));
+  const copyButton = <Button testId="diff-copy-path-button" label={t('diff.copyPath')} variant="outline" size="sm" onClick={() => void copyPath()} />;
 
   const nav = { slot: navSlot, change, onChange: setChange, top };
 
@@ -376,8 +377,8 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
   const blameBody = () => {
     if (blame.failure) {
       return (
-        <Empty testId="blame-error" icon={<RiErrorWarningLine />} title="Could not blame this file" body={blame.failure}>
-          <Button testId="blame-retry-button" label="Retry" variant="outline" size="sm" onClick={blame.retry} />
+        <Empty testId="blame-error" icon={<RiErrorWarningLine />} title={t('blame.errorTitle')} body={blame.failure}>
+          <Button testId="blame-retry-button" label={t('common.retry')} variant="outline" size="sm" onClick={blame.retry} />
         </Empty>
       );
     }
@@ -385,18 +386,18 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
     if (!result) {
       return (
         <div className="loading" data-testid="blame-loading">
-          <Spinner testId="blame-spinner" label="Loading blame…" />
+          <Spinner testId="blame-spinner" label={t('blame.loading')} />
         </div>
       );
     }
     if (result.kind === 'binary') {
-      return <Empty testId="blame-binary" icon={<RiImageLine />} title="Binary file not shown" body={`${file.path} · ${fileSize(result.bytes)}.`} />;
+      return <Empty testId="blame-binary" icon={<RiImageLine />} title={t('diff.binaryNotShown')} body={`${file.path} · ${fileSize(result.bytes)}.`} />;
     }
     if (result.kind === 'too-large') {
-      return <Empty testId="blame-too-large" icon={<RiFileLine />} title="File too large to blame" body={`${file.path} is too big for OpenChamber to deliver.`} />;
+      return <Empty testId="blame-too-large" icon={<RiFileLine />} title={t('blame.tooLargeTitle')} body={t('diff.tooBigBody', { path: file.path })} />;
     }
-    if (result.kind === 'not-a-file') return <Empty testId="blame-not-a-file" icon={<RiFolderLine />} title="Only files can be blamed" />;
-    if (!blame.rows?.length) return <Empty testId="blame-empty" icon={<RiFileLine />} title="This file is empty" />;
+    if (result.kind === 'not-a-file') return <Empty testId="blame-not-a-file" icon={<RiFolderLine />} title={t('blame.filesOnly')} />;
+    if (!blame.rows?.length) return <Empty testId="blame-empty" icon={<RiFileLine />} title={t('blame.empty')} />;
     return (
       <BlameView
         key={String(isWrapped)}
@@ -422,23 +423,23 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
   if (isBlame) {
     body = blameBody();
   } else if (file.kind === 'nested') {
-    body = <Empty testId="diff-nested" icon={<RiFolderLine />} title="This folder is its own repository." />;
+    body = <Empty testId="diff-nested" icon={<RiFolderLine />} title={t('changes.nestedRepo')} />;
   } else if (failure) {
     body = (
-      <Empty testId="diff-error" icon={<RiAlertLine />} title="Could not load this diff" body={failure.message}>
-        <Button testId="diff-retry-button" label="Retry" variant="outline" size="sm" onClick={() => setRetries((count) => count + 1)} />
+      <Empty testId="diff-error" icon={<RiAlertLine />} title={t('diff.loadErrorTitle')} body={failure.message}>
+        <Button testId="diff-retry-button" label={t('common.retry')} variant="outline" size="sm" onClick={() => setRetries((count) => count + 1)} />
       </Empty>
     );
   } else if (!answer) {
     body = (
       <div className="loading" data-testid="diff-loading">
-        <Spinner testId="diff-spinner" label="Loading diff…" />
+        <Spinner testId="diff-spinner" label={t('diff.loading')} />
       </div>
     );
   } else if (answer.kind === 'text' && answer.isWhitespaceOnly) {
     body = (
-      <Empty testId="diff-whitespace-only" icon={<RiSpace />} title="Only whitespace changed" body="Whitespace is hidden in diffs.">
-        <Button testId="diff-show-whitespace-button" label="Show whitespace" variant="outline" size="sm" onClick={() => onHideSpace(false)} />
+      <Empty testId="diff-whitespace-only" icon={<RiSpace />} title={t('diff.whitespaceOnlyTitle')} body={t('diff.whitespaceOnlyBody')}>
+        <Button testId="diff-show-whitespace-button" label={t('diff.showWhitespace')} variant="outline" size="sm" onClick={() => onHideSpace(false)} />
       </Empty>
     );
   } else if (answer.kind === 'text' && answer.rows.length === 0) {
@@ -446,8 +447,8 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
       <Empty
         testId="diff-unchanged"
         icon={<RiFileLine />}
-        title="No text changes"
-        body={answer.renamedFrom ? `Renamed from ${answer.renamedFrom}. The content is the same.` : undefined}
+        title={t('diff.noTextChanges')}
+        body={answer.renamedFrom ? t('diff.renamedSame', { from: answer.renamedFrom }) : undefined}
       />
     );
   } else if (answer.kind === 'text') {
@@ -455,15 +456,15 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
       <>
         {answer.lineEndings ? (
           <div className="diff-note">
-            <Banner testId="diff-line-endings" tone="warning" title={`Line endings changed from ${answer.lineEndings}.`} />
+            <Banner testId="diff-line-endings" tone="warning" title={t('diff.lineEndings', { endings: answer.lineEndings })} />
           </div>
         ) : null}
         {refused === 'STALE' ? (
           <div className="diff-note diff-refused" data-testid="diff-stale">
-            <span>This file changed since the diff was loaded. Nothing was changed.</span>
+            <span>{t('diff.stale')}</span>
             <Button
               testId="diff-reload-button"
-              label="Reload diff"
+              label={t('diff.reload')}
               variant="outline"
               size="sm"
               onClick={() => {
@@ -475,12 +476,12 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
         ) : null}
         {refused === 'TOO_LONG' ? (
           <div className="diff-note">
-            <Banner testId="diff-too-long" tone="warning" title="OpenChamber takes 60,000 characters at once, about 9,000 lines. Choose fewer lines, or the whole block." />
+            <Banner testId="diff-too-long" tone="warning" title={t('diff.tooLong')} />
           </div>
         ) : null}
         {refused === 'UNSUPPORTED' ? (
           <div className="diff-note">
-            <Banner testId="diff-unsupported" tone="warning" title="A Git filter rewrites this file. Stage or discard the whole file." />
+            <Banner testId="diff-unsupported" tone="warning" title={t('diff.unsupported')} />
           </div>
         ) : null}
         {/* The heights measured for wrapped lines do not hold for other lines, so switching starts a new view. */}
@@ -506,15 +507,15 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
       <Empty
         testId="diff-large"
         icon={<RiFileLine />}
-        title="Large diff not loaded"
-        body={`${answer.changedLines.toLocaleString('en-US')} changed lines. Rendering it can slow the panel.`}
+        title={t('diff.largeTitle')}
+        body={t('diff.largeBody', { count: answer.changedLines })}
       >
-        <Button testId="diff-load-button" label="Load diff" variant="outline" size="sm" onClick={() => setForced(true)} />
+        <Button testId="diff-load-button" label={t('diff.load')} variant="outline" size="sm" onClick={() => setForced(true)} />
       </Empty>
     );
   } else if (answer.kind === 'too-large') {
     body = (
-      <Empty testId="diff-too-large" icon={<RiFileLine />} title="Diff too large to show" body={`${file.path} is too big for OpenChamber to deliver.`}>
+      <Empty testId="diff-too-large" icon={<RiFileLine />} title={t('diff.tooLargeTitle')} body={t('diff.tooBigBody', { path: file.path })}>
         {copyButton}
       </Empty>
     );
@@ -534,17 +535,17 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
       <Empty
         testId="diff-binary"
         icon={<RiFileLine />}
-        title="Binary file not shown"
-        body={`${file.path} · ${fileSize(answer.bytes)}. This file can't be displayed as a text diff.`}
+        title={t('diff.binaryNotShown')}
+        body={t('diff.binaryBody', { path: file.path, size: fileSize(answer.bytes) })}
       >
         {copyButton}
       </Empty>
     );
   } else if (answer.kind === 'mode') {
-    body = <Empty testId="diff-mode" icon={<RiFileLine />} title="Only the permissions changed" body={`The file ${answer.to === '100755' ? 'can now be run as a program' : 'can no longer be run as a program'}. Mode ${answer.from} → ${answer.to}.`} />;
+    body = <Empty testId="diff-mode" icon={<RiFileLine />} title={t('diff.modeTitle')} body={t(answer.to === '100755' ? 'diff.modeNow' : 'diff.modeNot', { from: answer.from, to: answer.to })} />;
   } else {
     const { title, commits } = submoduleChange(file.path, answer.from, answer.to);
-    body = <Empty testId="diff-submodule" icon={<RiFolderLine />} title={title} body={`${commits} Git+ does not open submodules.`} />;
+    body = <Empty testId="diff-submodule" icon={<RiFolderLine />} title={title} body={t('diff.submoduleBody', { commits })} />;
   }
 
   const target = [{ root, files: [file] }];
@@ -555,7 +556,7 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
     <div className="pane" data-testid="diff-pane" ref={ref} onKeyDown={onKeyDown}>
       <div className="pane-header">
         {onBack ? (
-          <IconButton testId="diff-back-button" label={BACK_LABELS[group]} onClick={onBack}>
+          <IconButton testId="diff-back-button" label={t(BACK_LABELS[group])} onClick={onBack}>
             <RiArrowLeftLine />
           </IconButton>
         ) : null}
@@ -574,20 +575,20 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
           <span className="change-nav" ref={setNavSlot} />
           <span className="pane-views">
             {(isBlame ? blame.rows?.length : rows?.length) ? (
-              <IconButton testId="diff-wrap-button" label="Wrap lines" isPressed={isWrapped} onClick={() => onWrap(!isWrapped)}>
+              <IconButton testId="diff-wrap-button" label={t('diff.wrap')} isPressed={isWrapped} onClick={() => onWrap(!isWrapped)}>
                 <RiTextWrap />
               </IconButton>
             ) : null}
             {/* What Blame has no use for is off but keeps its place, so that the button that ends it stays under the pointer. */}
             {showsSpaceButton ? (
-              <IconButton testId="diff-whitespace-button" label="Hide whitespace" disabled={isBlame} isPressed={isSpaceHidden} onClick={() => onHideSpace(!isSpaceHidden)}>
+              <IconButton testId="diff-whitespace-button" label={t('diff.hideWhitespace')} disabled={isBlame} isPressed={isSpaceHidden} onClick={() => onHideSpace(!isSpaceHidden)}>
                 <RiSpace />
               </IconButton>
             ) : null}
             {canSplit ? (
               <IconButton
                 testId="diff-split-button"
-                label="Side by side"
+                label={t('diff.sideBySide')}
                 disabled={isBlame}
                 isPressed={mode === 'split'}
                 onClick={() => onMode(mode === 'split' ? 'unified' : 'split')}
@@ -596,7 +597,7 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
               </IconButton>
             ) : null}
             {showsBlameButton ? (
-              <IconButton testId="diff-blame-button" label="Blame" isPressed={isBlame} onClick={() => setBlameOn(!isBlame)}>
+              <IconButton testId="diff-blame-button" label={t('diff.blame')} isPressed={isBlame} onClick={() => setBlameOn(!isBlame)}>
                 <RiUserSearchLine />
               </IconButton>
             ) : null}
@@ -604,7 +605,7 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
           {isMovable ? (
             <span className="pane-stage">
               {group === 'unstaged' && isDiscardable(file) ? (
-                <IconButton testId="diff-discard-button" label="Discard changes" disabled={isBusy} onClick={() => actions.discard(target)}>
+                <IconButton testId="diff-discard-button" label={t('diff.discardChanges')} disabled={isBusy} onClick={() => actions.discard(target)}>
                   <RiArrowGoBackLine />
                 </IconButton>
               ) : null}
@@ -612,36 +613,36 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
                 type="button"
                 className="stage-button"
                 data-testid={group === 'staged' ? 'diff-unstage-button' : 'diff-stage-button'}
-                aria-label={group === 'staged' ? 'Unstage file' : 'Stage file'}
-                title={group === 'staged' ? 'Unstage file' : 'Stage file'}
+                aria-label={t(group === 'staged' ? 'diff.unstageFile' : 'diff.stageFile')}
+                title={t(group === 'staged' ? 'diff.unstageFile' : 'diff.stageFile')}
                 disabled={isBusy}
                 onClick={() => void actions.move(group, target)}
               >
                 {group === 'staged' ? <RiSubtractLine /> : <RiAddLine />}
-                <span className="stage-word">{group === 'staged' ? 'Unstage' : 'Stage'}</span>
+                <span className="stage-word">{group === 'staged' ? t('changes.action.unstage') : t('changes.action.stage')}</span>
               </button>
             </span>
           ) : null}
         </span>
         {/* In the place of the tools, so that nothing in the diff moves and no button appears under the pointer. */}
         {selection ? (
-          <div className="line-bar" role="toolbar" aria-label="Selected lines" data-testid="diff-line-bar">
+          <div className="line-bar" role="toolbar" aria-label={t('diff.selectedLines')} data-testid="diff-line-bar">
             {group === 'staged' ? (
-              <TextButton testId="diff-line-unstage-button" isPrimary label={`Unstage ${lineCount}`} disabled={isBusy} onClick={() => runLines('unstage')}>
-                <LineAction verb="Unstage" count={chosenRows.length} />
+              <TextButton testId="diff-line-unstage-button" isPrimary label={t('diff.unstageLines', { count: lineCount })} disabled={isBusy} onClick={() => runLines('unstage')}>
+                <LineAction verb={t('changes.action.unstage')} count={chosenRows.length} />
               </TextButton>
             ) : (
               <>
-                <TextButton testId="diff-line-stage-button" isPrimary label={`Stage ${lineCount}`} disabled={isBusy} onClick={() => runLines('stage')}>
-                  <LineAction verb="Stage" count={chosenRows.length} />
+                <TextButton testId="diff-line-stage-button" isPrimary label={t('diff.stageLines', { count: lineCount })} disabled={isBusy} onClick={() => runLines('stage')}>
+                  <LineAction verb={t('changes.action.stage')} count={chosenRows.length} />
                 </TextButton>
-                <TextButton testId="diff-line-discard-button" label={`Discard ${lineCount}`} disabled={isBusy} onClick={() => runLines('discard')}>
-                  <LineAction verb="Discard" count={chosenRows.length} />
+                <TextButton testId="diff-line-discard-button" label={t('diff.discardLines', { count: lineCount })} disabled={isBusy} onClick={() => runLines('discard')}>
+                  <LineAction verb={t('changes.action.discard')} count={chosenRows.length} />
                 </TextButton>
               </>
             )}
             <TextButton testId="diff-line-clear-button" onClick={clearLines}>
-              Clear
+              {t('diff.clearLines')}
             </TextButton>
           </div>
         ) : null}
@@ -657,30 +658,30 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
 
 /** Staged compares the last commit with the index, and Changes compares the index with the file. */
 function columnTitles(group: Shown['group'], isPartlyStaged: boolean): { left: ColumnTitle; right: ColumnTitle } {
-  const head: ColumnTitle = { name: 'Last commit', note: 'HEAD' };
-  const index: ColumnTitle = { name: 'Staged version', note: 'Index' };
-  if (group === 'commit') return { left: { name: 'Before', note: 'Parent' }, right: { name: 'After', note: 'This commit' } };
-  if (group === 'stash') return { left: { name: 'Before', note: 'Parent' }, right: { name: 'Stashed version' } };
-  const right: ColumnTitle = { name: 'Your file', note: 'Working tree' };
-  if (group === 'branch') return { left: { name: 'Where the branch began', note: 'Merge base' }, right };
+  const head: ColumnTitle = { name: t('diff.col.lastCommit'), note: 'HEAD' };
+  const index: ColumnTitle = { name: t('diff.col.stagedVersion'), note: 'Index' };
+  if (group === 'commit') return { left: { name: t('diff.col.before'), note: t('diff.note.parent') }, right: { name: t('diff.col.after'), note: t('diff.note.thisCommit') } };
+  if (group === 'stash') return { left: { name: t('diff.col.before'), note: t('diff.note.parent') }, right: { name: t('diff.col.stashedVersion') } };
+  const right: ColumnTitle = { name: t('diff.col.yourFile'), note: t('diff.note.workingTree') };
+  if (group === 'branch') return { left: { name: t('diff.col.branchStart'), note: t('diff.note.mergeBase') }, right };
   if (group === 'staged') return { left: head, right: index };
   return { left: isPartlyStaged ? index : head, right };
 }
 
 /** An empty side is a submodule that was added or removed. Equal sides have edits that are not committed. */
 function submoduleChange(path: string, from: string, to: string): { title: string; commits: string } {
-  if (!from) return { title: `${path} added`, commits: `At ${to}.` };
-  if (!to) return { title: `${path} removed`, commits: `Was at ${from}.` };
-  if (from === to) return { title: `${path} has uncommitted changes`, commits: `Still at ${to}.` };
-  return { title: `${path} moved`, commits: `${from} → ${to}.` };
+  if (!from) return { title: t('diff.submodule.added', { path }), commits: t('diff.submodule.at', { oid: to }) };
+  if (!to) return { title: t('diff.submodule.removed', { path }), commits: t('diff.submodule.wasAt', { oid: from }) };
+  if (from === to) return { title: t('diff.submodule.edited', { path }), commits: t('diff.submodule.stillAt', { oid: to }) };
+  return { title: t('diff.submodule.moved', { path }), commits: `${from} → ${to}.` };
 }
 
 /** A narrow header has no room for the word after the number. The button's label keeps it. */
 function LineAction({ verb, count: amount }: { verb: string; count: number }) {
   return (
     <span>
-      {verb} {amount.toLocaleString('en-US')}
-      <span className="line-word"> {amount === 1 ? 'line' : 'lines'}</span>
+      {verb} {formatNumber(amount)}
+      <span className="line-word"> {t('diff.lineCount', { count: amount })}</span>
     </span>
   );
 }

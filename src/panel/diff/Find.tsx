@@ -1,6 +1,7 @@
 import { RiArrowDownLine, RiArrowUpLine, RiCloseLine } from '@remixicon/react';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { DiffRow } from '../../contract.ts';
+import { t } from '../i18n.ts';
 import { IconButton, SearchField } from '../kit.tsx';
 
 /** A line to bring into view. A new `id` asks again, even for the same line. */
@@ -139,19 +140,19 @@ export function useFind(rows: DiffRow[], pane: RefObject<HTMLElement | null>) {
           setIndex(0);
           setStep((last) => last + 1);
         }}
-        placeholder="Find in diff"
+        placeholder={t('find.placeholder')}
         autofocus
       />
       <span className="find-count" role="status" data-testid="diff-find-count">
-        {!query ? '' : matches.length ? `${current + 1} of ${matches.length.toLocaleString('en-US')}` : 'No results'}
+        {!query ? '' : matches.length ? t('find.count', { current: current + 1, total: matches.length }) : t('find.none')}
       </span>
-      <IconButton testId="diff-find-previous-button" label="Previous match" disabled={!matches.length} onClick={() => go(current - 1)}>
+      <IconButton testId="diff-find-previous-button" label={t('find.previous')} disabled={!matches.length} onClick={() => go(current - 1)}>
         <RiArrowUpLine />
       </IconButton>
-      <IconButton testId="diff-find-next-button" label="Next match" disabled={!matches.length} onClick={() => go(current + 1)}>
+      <IconButton testId="diff-find-next-button" label={t('find.next')} disabled={!matches.length} onClick={() => go(current + 1)}>
         <RiArrowDownLine />
       </IconButton>
-      <IconButton testId="diff-find-close-button" label="Close find" onClick={close}>
+      <IconButton testId="diff-find-close-button" label={t('find.close')} onClick={close}>
         <RiCloseLine />
       </IconButton>
     </div>

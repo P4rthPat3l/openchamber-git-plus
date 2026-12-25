@@ -4,6 +4,7 @@ import { diffWordsWithSpace } from 'diff';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { BlockRequest, DiffRow } from '../../contract.ts';
+import { t } from '../i18n.ts';
 import { rowKey, type Jump } from './Find.tsx';
 import { IconButton } from '../kit.tsx';
 import { Resizer } from '../Resizer.tsx';
@@ -56,7 +57,7 @@ export function LineNumber({ row, side, tone, isSelected, onSelect }: { row: Dif
       </span>
     );
   }
-  const name = `${row.type === 'old' ? 'Removed' : 'Added'} line ${no}`;
+  const name = t(row.type === 'old' ? 'diff.removedLine' : 'diff.addedLine', { no });
   return (
     <button
       type="button"
@@ -66,7 +67,7 @@ export function LineNumber({ row, side, tone, isSelected, onSelect }: { row: Dif
       data-testid={`diff-line-${row.type}-${no}`}
       aria-label={name}
       aria-pressed={isSelected}
-      title={`${name}. Click to select, Shift click to extend`}
+      title={t('diff.lineTitle', { name })}
       // Otherwise Shift and a click also select the text up to here.
       onMouseDown={(event) => event.shiftKey && event.preventDefault()}
       onClick={(event) => onSelect(row, event.shiftKey)}
@@ -77,14 +78,14 @@ export function LineNumber({ row, side, tone, isSelected, onSelect }: { row: Dif
 }
 
 type BlockAction = BlockRequest['action'];
-const ACTION_NAMES: Record<BlockAction, string> = { stage: 'Stage', unstage: 'Unstage', discard: 'Discard' };
+const ACTION_NAMES: Record<BlockAction, 'diff.action.stage' | 'diff.action.unstage' | 'diff.action.discard'> = { stage: 'diff.action.stage', unstage: 'diff.action.unstage', discard: 'diff.action.discard' };
 
 export function BlockButton({ block, action, controls, children }: { block: number; action: BlockAction; controls: BlockControls; children: ReactNode }) {
   return (
     <span data-tone={action}>
       <IconButton
         testId={`diff-block-${action}-button-${block}`}
-        label={`${ACTION_NAMES[action]} block`}
+        label={t(ACTION_NAMES[action]) + t('diff.blockSuffix')}
         disabled={controls.isBusy}
         onClick={() => controls.onAction(block, action)}
       >
@@ -177,13 +178,13 @@ export function useChangeNav(view: Scrolled, starts: number[], nav: ChangeNav, l
 
   return createPortal(
     <>
-      <IconButton testId="diff-previous-change-button" label={`Previous ${noun}`} disabled={previous < 0} onClick={() => go(previous)}>
+      <IconButton testId="diff-previous-change-button" label={t(noun === 'line' ? 'diff.previous.line' : 'diff.previous.change')} disabled={previous < 0} onClick={() => go(previous)}>
         <RiArrowUpLine />
       </IconButton>
       <span className="change-count" data-testid="diff-change-count">
         {shown + 1}/{starts.length}
       </span>
-      <IconButton testId="diff-next-change-button" label={`Next ${noun}`} disabled={next >= starts.length} onClick={() => go(next)}>
+      <IconButton testId="diff-next-change-button" label={t(noun === 'line' ? 'diff.next.line' : 'diff.next.change')} disabled={next >= starts.length} onClick={() => go(next)}>
         <RiArrowDownLine />
       </IconButton>
     </>,
@@ -192,7 +193,7 @@ export function useChangeNav(view: Scrolled, starts: number[], nav: ChangeNav, l
 }
 
 export function NoNewline({ row }: { row: DiffRow }) {
-  return row.noNewline && row.type !== 'same' ? <span className="no-newline"> No newline at end of file</span> : null;
+  return row.noNewline && row.type !== 'same' ? <span className="no-newline"> {t('diff.noNewline')}</span> : null;
 }
 
 /** A file without a known language has no tokens, and reads as plain text. */
@@ -429,7 +430,7 @@ export function SplitDivider({ onChange }: Pick<Divider, 'onChange'>) {
       <span />
       <Resizer
         testId="diff-split-resizer"
-        label="Resize the two sides"
+        label={t('diff.resizeSides')}
         axis="x"
         // The pointer is in the middle of what stands between. Only the columns move until it is let go.
         onDrag={(x) => {

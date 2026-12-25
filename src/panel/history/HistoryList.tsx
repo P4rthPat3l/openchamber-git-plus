@@ -7,6 +7,7 @@ import { PathLabel } from '../changes/labels.tsx';
 import type { Repo } from '../changes/rows.ts';
 import { ContextMenu, type MenuAt } from '../ContextMenu.tsx';
 import { FileIcon } from '../icons/FileIcon.tsx';
+import { formatNumber, t } from '../i18n.ts';
 import { Button, Empty, IconButton, SearchField, Select, Spinner } from '../kit.tsx';
 import { post, type Host } from '../service.ts';
 import type { CommitItems } from './commands.ts';
@@ -175,25 +176,24 @@ export function HistoryList(props: {
   };
 
   const count = log?.commits.length ?? 0;
-  const number = (value: number) => value.toLocaleString('en-US');
+  const number = (value: number) => formatNumber(value);
   const found = `${number(count)}${log?.isDone ? '' : '+'}`;
-  const noun = count === 1 && log?.isDone ? 'commit' : 'commits';
   let summary = '';
-  if (log?.isFiltered) summary = `${found} matching ${noun}`;
-  else if (log?.path !== undefined) summary = `${found} ${noun}`;
-  else if (log) summary = `${number(count)} of ${number(log.total ?? count)} commits loaded`;
+  if (log?.isFiltered) summary = t(count === 1 && log.isDone ? 'history.summary.filteredOne' : 'history.summary.filteredMany', { found });
+  else if (log?.path !== undefined) summary = t(count === 1 && log.isDone ? 'history.summary.fileOne' : 'history.summary.fileMany', { found });
+  else if (log) summary = t('history.summary.loaded', { count, total: log.total ?? count });
 
   const fileName = props.file && (log?.path ?? props.file.path);
   return (
     <>
       <div className="history-filters">
-        <SearchField testId="history-search" value={search} onChange={setSearch} placeholder="Search message, author or hash" />
+        <SearchField testId="history-search" value={search} onChange={setSearch} placeholder={t('history.searchPlaceholder')} />
         <div className="history-selects">
           {fileName ? (
             <span className="history-file" data-testid="history-file-chip" title={fileName}>
               <FileIcon path={fileName} />
               <PathLabel path={fileName} />
-              <IconButton testId="history-file-clear-button" label="Show all files" onClick={props.onClearFile}>
+              <IconButton testId="history-file-clear-button" label={t('history.showAllFiles')} onClick={props.onClearFile}>
                 <RiCloseLine />
               </IconButton>
             </span>
@@ -203,8 +203,8 @@ export function HistoryList(props: {
             value={scope}
             searchable
             options={[
-              { id: 'head', label: 'This branch' },
-              { id: 'all', label: 'All branches' },
+              { id: 'head', label: t('history.scope.thisBranch') },
+              { id: 'all', label: t('history.scope.allBranches') },
               ...(branches?.local.map(({ name }) => ({ id: `refs/heads/${name}`, label: name })) ?? []),
               ...(branches?.remote.map(({ name, remote }) => ({ id: `refs/remotes/${remote}/${name}`, label: `${remote}/${name}` })) ?? []),
             ]}
@@ -215,17 +215,17 @@ export function HistoryList(props: {
             testId="history-author-select"
             value={author}
             searchable
-            options={[{ id: '', label: 'Anyone' }, ...authors.map((name) => ({ id: name, label: name }))]}
+            options={[{ id: '', label: t('history.anyone') }, ...authors.map((name) => ({ id: name, label: name }))]}
             onChange={setAuthor}
           />
           <Select
             testId="history-time-select"
             value={days}
             options={[
-              { id: '', label: 'Any time' },
-              { id: '7', label: 'Last 7 days' },
-              { id: '30', label: 'Last 30 days' },
-              { id: '365', label: 'Last year' },
+              { id: '', label: t('history.time.any') },
+              { id: '7', label: t('history.last7Days') },
+              { id: '30', label: t('history.time.last30') },
+              { id: '365', label: t('history.time.lastYear') },
             ]}
             onChange={(next) => {
               setDays(next);
@@ -236,7 +236,7 @@ export function HistoryList(props: {
       </div>
       {isOutdated && !isLoading ? (
         <button type="button" className="history-newer" data-testid="history-newest-button" onClick={showNewest}>
-          <RiArrowUpLine /> The history changed. Show newest
+          <RiArrowUpLine /> {t('history.changed')}
         </button>
       ) : null}
       <div className="list history" data-testid="history-list" ref={scroller} onKeyDown={move}>
@@ -274,7 +274,7 @@ export function HistoryList(props: {
                     {row.graph ? <GraphCell row={row.graph} lanes={lanes} /> : null}
                     <span className="commit-text">
                       <span className="commit-line">
-                        <span className="commit-subject">{row.commit.subject || '(no message)'}</span>
+                        <span className="commit-subject">{row.commit.subject || t('history.noMessage')}</span>
                       </span>
                       <span className="commit-line commit-meta">
                         <span className="commit-author">{row.commit.author}</span>
@@ -284,7 +284,7 @@ export function HistoryList(props: {
                         </span>
                         <RefChips refs={row.commit.refs} max={1} />
                         {remotes.length > 0 && !row.commit.isPushed ? (
-                          <RiArrowUpLine className="commit-unpushed" aria-label="Not pushed" data-testid={`history-unpushed-${row.key.slice(0, 7)}`} />
+                          <RiArrowUpLine className="commit-unpushed" aria-label={t('history.notPushed')} data-testid={`history-unpushed-${row.key.slice(0, 7)}`} />
                         ) : null}
                       </span>
                     </span>
@@ -295,28 +295,28 @@ export function HistoryList(props: {
           })}
         </div>
         {failure ? (
-          <Empty testId="history-error" icon={<RiErrorWarningLine />} title="Couldn't load history" body={`${failure}${count ? ' The commits already shown stay.' : ''}`}>
-            <Button testId="history-retry-button" label="Retry" variant="outline" size="sm" onClick={retry} />
+          <Empty testId="history-error" icon={<RiErrorWarningLine />} title={t('history.loadError')} body={`${failure}${count ? ` ${t('history.loadErrorStays')}` : ''}`}>
+            <Button testId="history-retry-button" label={t('common.retry')} variant="outline" size="sm" onClick={retry} />
           </Empty>
         ) : !log || (isLoading && !log.isDone) ? (
           <div className="loading">
-            <Spinner testId="history-spinner" label={log ? 'Loading older commits…' : 'Loading history…'} />
+            <Spinner testId="history-spinner" label={log ? t('history.loadingOlder') : t('history.loading')} />
           </div>
         ) : count === 0 && log.isFiltered ? (
-          <Empty testId="history-no-match" icon={<RiSearchLine />} title="No commits match">
-            <Button testId="history-clear-button" label="Clear filters" variant="outline" size="sm" onClick={clear} />
+          <Empty testId="history-no-match" icon={<RiSearchLine />} title={t('history.noMatch')}>
+            <Button testId="history-clear-button" label={t('history.clearFilters')} variant="outline" size="sm" onClick={clear} />
           </Empty>
         ) : count === 0 && log.path !== undefined ? (
-          <Empty testId="history-file-empty" icon={<RiGitCommitLine />} title="No history yet" body={`${log.path} has not been committed yet.`} />
+          <Empty testId="history-file-empty" icon={<RiGitCommitLine />} title={t('history.fileEmpty')} body={t('history.fileEmptyBody', { path: log.path })} />
         ) : count === 0 ? (
-          <Empty testId="history-empty" icon={<RiGitCommitLine />} title="No commits yet" />
+          <Empty testId="history-empty" icon={<RiGitCommitLine />} title={t('history.empty')} />
         ) : log.isDone && log.isShallow ? (
-          <Empty testId="history-shallow" icon={<RiErrorWarningLine />} title="History is truncated" body="This clone leaves out older commits. They are on the remote.">
-            <Button testId="history-fetch-all-button" label="Fetch full history" variant="outline" size="sm" disabled={props.isBusy} onClick={() => void props.onFetchAll().then(reload)} />
+          <Empty testId="history-shallow" icon={<RiErrorWarningLine />} title={t('history.shallow.title')} body={t('history.shallow.body')}>
+            <Button testId="history-fetch-all-button" label={t('history.shallow.fetch')} variant="outline" size="sm" disabled={props.isBusy} onClick={() => void props.onFetchAll().then(reload)} />
           </Empty>
         ) : log.isDone && !log.isFiltered && log.path === undefined ? (
           <p className="list-note history-end" data-testid="history-end">
-            First commit reached
+            {t('history.firstCommit')}
           </p>
         ) : null}
         {menu ? <ContextMenu at={menu} onClose={closeMenu} /> : null}
@@ -325,7 +325,7 @@ export function HistoryList(props: {
       {/* The end of the whole list says so itself. */}
       {log && count > 0 && (log.isFiltered || log.path !== undefined || log.isCapped) ? (
         <div className="footer" data-testid="history-footer">
-          <span>{log.isCapped ? `${summary}. Only the 1,000 most recent branches are read.` : summary}</span>
+          <span>{log.isCapped ? t('history.capped', { summary }) : summary}</span>
         </div>
       ) : null}
     </>

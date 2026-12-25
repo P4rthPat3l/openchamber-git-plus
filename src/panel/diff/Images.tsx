@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from 'react';
 import type { ImageSide } from '../../contract.ts';
+import { t } from '../i18n.ts';
 import { fileSize } from '../paths.ts';
 
 type Side = { id: 'old' | 'new'; title: string; image: ImageSide };
@@ -33,7 +34,7 @@ function Picture({ path, id, title, image, widest, onWidth }: Side & { path: str
       </figcaption>
       {isBroken ? (
         <p className="muted" data-testid={`diff-image-error-${id}`}>
-          This picture is damaged or in a format that cannot be shown.
+          {t('images.broken')}
         </p>
       ) : (
         <img

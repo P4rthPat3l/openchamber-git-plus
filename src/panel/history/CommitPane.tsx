@@ -8,6 +8,7 @@ import type { Repo } from '../changes/rows.ts';
 import { ContextMenu, historyMenu, menuProps, type MenuAt } from '../ContextMenu.tsx';
 import { DiffPane } from '../diff/DiffPane.tsx';
 import { FileIcon } from '../icons/FileIcon.tsx';
+import { formatNumber, t } from '../i18n.ts';
 import { Button, Empty, IconButton, Menu, SearchField, Select, Spinner } from '../kit.tsx';
 import { post, toFailure } from '../service.ts';
 import type { CommitItems } from './commands.ts';
@@ -98,7 +99,7 @@ export function CommitPane({ repo, repoName, commit, items, openAt, onHistory, d
     <div className="pane" data-testid="commit-pane" tabIndex={-1}>
       <div className="pane-header">
         {onBack ? (
-          <IconButton testId="commit-back-button" label="Back to history" onClick={onBack}>
+          <IconButton testId="commit-back-button" label={t('history.back')} onClick={onBack}>
             <RiArrowLeftLine />
           </IconButton>
         ) : (
@@ -112,7 +113,7 @@ export function CommitPane({ repo, repoName, commit, items, openAt, onHistory, d
             <Select
               testId="commit-parent-select"
               value={parent ?? details.parents[0] ?? null}
-              options={details.parents.map((id) => ({ id, label: `Against ${id.slice(0, 7)}` }))}
+              options={details.parents.map((id) => ({ id, label: t('history.against', { oid: id.slice(0, 7) }) }))}
               onChange={(next) => {
                 setParent(next);
                 setPicked(undefined);
@@ -121,7 +122,7 @@ export function CommitPane({ repo, repoName, commit, items, openAt, onHistory, d
           ) : null}
           <Menu
             testId="commit-actions-menu"
-            ariaLabel="Commit actions"
+            ariaLabel={t('history.commitActions')}
             label="⋯"
             variant="ghost"
             size="sm"
@@ -136,7 +137,7 @@ export function CommitPane({ repo, repoName, commit, items, openAt, onHistory, d
       {banners}
       <div className="commit-details">
         <div className="commit-about">
-          <h3 data-testid="commit-subject">{subject || '(no message)'}</h3>
+          <h3 data-testid="commit-subject">{subject || t('history.noMessage')}</h3>
           {details ? (
             <p className="muted" title={details.email}>
               {details.author} · {new Date(details.time * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
@@ -149,19 +150,19 @@ export function CommitPane({ repo, repoName, commit, items, openAt, onHistory, d
           ) : null}
         </div>
         {failure ? (
-          <Empty testId="commit-pane-error" icon={<RiErrorWarningLine />} title="Could not read this commit" body={failure}>
-            <Button testId="commit-pane-retry-button" label="Retry" variant="outline" size="sm" onClick={() => setRetries((count) => count + 1)} />
+          <Empty testId="commit-pane-error" icon={<RiErrorWarningLine />} title={t('history.readError')} body={failure}>
+            <Button testId="commit-pane-retry-button" label={t('common.retry')} variant="outline" size="sm" onClick={() => setRetries((count) => count + 1)} />
           </Empty>
         ) : !details ? (
-          <Spinner testId="commit-pane-spinner" label="Loading files…" />
+          <Spinner testId="commit-pane-spinner" label={t('history.loadingFiles')} />
         ) : (
           <>
             <div className="commit-files-head">
               <span data-testid="commit-file-count">
-                {fileCountLabel(details.total)} changed <DiffCount additions={details.additions} deletions={details.deletions} />
+                {t('history.filesChanged', { files: fileCountLabel(details.total) })} <DiffCount additions={details.additions} deletions={details.deletions} />
               </span>
               {details.total > MANY_FILES || search ? (
-                <SearchField testId="commit-file-filter" value={search} onChange={setSearch} placeholder={`Filter ${fileCountLabel(details.total)}`} />
+                <SearchField testId="commit-file-filter" value={search} onChange={setSearch} placeholder={t('compare.filter', { files: fileCountLabel(details.total) })} />
               ) : null}
             </div>
             <ul className="commit-files" data-testid="commit-files">
@@ -184,13 +185,13 @@ export function CommitPane({ repo, repoName, commit, items, openAt, onHistory, d
                 </li>
               ))}
             </ul>
-            {details.total === 0 ? <p className="list-note">This commit changes no files.</p> : null}
-            {details.total > 0 && details.matching === 0 ? <p className="list-note">No files match “{filter}”.</p> : null}
+            {details.total === 0 ? <p className="list-note">{t('history.noFiles')}</p> : null}
+            {details.total > 0 && details.matching === 0 ? <p className="list-note">{t('history.noMatchFiles', { filter })}</p> : null}
             {details.matching > details.files.length ? (
               <div className="list-note" data-testid="commit-more-files">
-                {details.files.length.toLocaleString('en-US')} of {details.matching.toLocaleString('en-US')} are listed.{' '}
+                {t('compare.listed', { shown: formatNumber(details.files.length), total: formatNumber(details.matching) })}{' '}
                 <button type="button" className="link-button" data-testid="commit-more-files-button" onClick={() => void readMore()}>
-                  Show 200 more
+                  {t('compare.showMore', { count: 200 })}
                 </button>
               </div>
             ) : null}

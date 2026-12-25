@@ -5,6 +5,7 @@ import type { ErrorAnswer, ErrorCode } from '../contract.ts';
 export type Host = Pick<
   HostClient,
   | 'onReady'
+  | 'onLocale'
   | 'onDirectory'
   | 'onSession'
   | 'onSessions'

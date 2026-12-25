@@ -24,6 +24,8 @@ declare global {
       /** The number on the rail icon. */
       badge: number | null;
       setActivity: (activity: GuestSessionActivity) => void;
+      /** Change the host language tag, as the Settings page does. */
+      setLocale: (locale: string) => void;
     };
   }
 }
@@ -108,6 +110,7 @@ const view = params.get('view');
 const stored = new Map<string, JsonValue>(view ? [['view', JSON.parse(view)]] : []);
 if (params.has('autofetch')) stored.set('auto-fetch', true);
 let directory = params.get('dir');
+let locale = params.get('locale') ?? 'en';
 // A sandboxed frame has an opaque origin and no storage. Elsewhere the drafts survive a reload, as in OpenChamber.
 const session = window.origin === 'null' ? undefined : window.sessionStorage;
 for (const [key, value] of Object.entries(session ?? {})) stored.set(key, JSON.parse(String(value)));
@@ -115,6 +118,7 @@ for (const [key, value] of Object.entries(session ?? {})) stored.set(key, JSON.p
 // `agent` is the activity of a session in the folder's project. Without it there is no project.
 let activity = params.get('agent');
 const sessionListeners = new Set<() => void>();
+const localeListeners = new Set<(locale: string) => void>();
 const isActivity = (value: string): value is GuestSessionActivity =>
   ['unknown', 'idle', 'running', 'retrying', 'waiting-permission', 'waiting-question'].includes(value);
 
@@ -134,6 +138,10 @@ window.harness = {
     activity = next;
     for (const listener of sessionListeners) listener();
   },
+  setLocale: (next) => {
+    locale = next;
+    for (const listener of localeListeners) listener(next);
+  },
   setDirectory: (next) => {
     directory = next;
     for (const listener of listeners) listener(next);
@@ -144,7 +152,7 @@ const host: Host = {
   onReady: (listener) => {
     listener({
       theme: { mode, tokens: themes[mode] },
-      locale: 'en',
+      locale,
       directory,
       session: null,
       surface: 'panel',
@@ -158,6 +166,11 @@ const host: Host = {
     listeners.add(listener);
     listener(directory);
     return () => listeners.delete(listener);
+  },
+  onLocale: (listener) => {
+    localeListeners.add(listener);
+    listener(locale);
+    return () => localeListeners.delete(listener);
   },
   serviceRequest: async ({ path, body }) => {
     // `location.href` still works inside a sandboxed frame, where the origin is opaque.

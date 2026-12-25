@@ -19,16 +19,17 @@ import type { RepoState } from '../../contract.ts';
 import { fileCountLabel, type Actions, type Target } from '../actions.ts';
 import { ContextMenu, type MenuAt, type MenuItem } from '../ContextMenu.tsx';
 import { sideLabels } from '../conflicts/labels.ts';
+import { formatNumber, t } from '../i18n.ts';
 import { FileIcon } from '../icons/FileIcon.tsx';
 import { DiffCount, PathLabel, StatusLetter, SyncCounts } from './labels.tsx';
 import { IconButton } from '../kit.tsx';
 import { isActionable, isDiscardable, type ListFile, type ListGroup, type ListRow, type Selection } from './rows.ts';
 
 const GROUP_LABELS = {
-  conflicted: 'Merge conflicts',
-  staged: 'Staged changes',
-  unstaged: 'Changes',
-};
+  conflicted: 'changes.group.conflicted',
+  staged: 'changes.group.staged',
+  unstaged: 'changes.group.changes',
+} as const;
 
 const canDiscard = (targets: Target[]) => targets.some(({ files }) => files.some(isDiscardable));
 
@@ -159,7 +160,7 @@ export function ChangeList(props: {
       items.push({
         id: 'move',
         testId: `context-menu-${group === 'staged' ? 'unstage' : 'stage'}-button`,
-        label: `${group === 'staged' ? 'Unstage' : 'Stage'}${many}`,
+        label: (group === 'staged' ? t('changes.action.unstage') : t('changes.action.stage')) + many,
         shortcut: 'Space',
         onPick: () => void actions.move(group, targets),
       });
@@ -168,7 +169,7 @@ export function ChangeList(props: {
         items.push({
           id: 'discard',
           testId: 'context-menu-discard-button',
-          label: discards > 1 ? `Discard changes to ${fileCountLabel(discards)}` : 'Discard changes',
+          label: discards > 1 ? t('changes.discardChangesTo', { count: discards }) : t('diff.discardChanges'),
           isDestructive: true,
           onPick: () => actions.discard(targets),
         });
@@ -176,13 +177,13 @@ export function ChangeList(props: {
       // `git stash push` does not find a path that the index no longer has.
       const isGone = row.group === 'staged' && (row.file.status === 'D' || row.file.status === 'R');
       if (chosen.length === 1 && isActionable(row.file) && !isGone) {
-        items.push({ id: 'stash', testId: 'context-menu-stash-button', label: 'Stash this file', onPick: () => props.onStash(row.root, row.file) });
+        items.push({ id: 'stash', testId: 'context-menu-stash-button', label: t('changes.stashFile'), onPick: () => props.onStash(row.root, row.file) });
       }
       if (chosen.length === 1 && row.file.status === '?') {
         items.push({
           id: 'ignore',
           testId: 'context-menu-ignore-button',
-          label: 'Add to .gitignore',
+          label: t('changes.ignoreFile'),
           onPick: () => void actions.ignore(row.root, row.file.path),
         });
       }
@@ -201,11 +202,11 @@ export function ChangeList(props: {
     }
     const second = items.length;
     if (chosen.length === 1 && row.file.kind !== 'nested') {
-      items.push({ id: 'history', testId: 'context-menu-history-button', label: 'Show file history', onPick: () => props.onHistory(row.root, row.file) });
+      items.push({ id: 'history', testId: 'context-menu-history-button', label: t('changes.showHistory'), onPick: () => props.onHistory(row.root, row.file) });
     }
     items.push(
-      { id: 'copy', testId: 'context-menu-copy-button', label: chosen.length > 1 ? 'Copy paths' : 'Copy path', onPick: () => void actions.copy(paths) },
-      { id: 'attach', testId: 'context-menu-attach-button', label: 'Attach to chat', onPick: () => void actions.attach(paths) },
+      { id: 'copy', testId: 'context-menu-copy-button', label: chosen.length > 1 ? t('changes.copyPaths') : t('changes.copyPath'), onPick: () => void actions.copy(paths) },
+      { id: 'attach', testId: 'context-menu-attach-button', label: t('changes.attachChat'), onPick: () => void actions.attach(paths) },
     );
     // What changes the files stands apart from what only looks at them.
     const first = items[second];
@@ -329,14 +330,14 @@ function Row({ row, ...props }: { row: ListRow } & RowProps) {
   if (row.kind === 'capped') {
     return (
       <p className="list-note" data-testid="changes-repos-capped">
-        Only the first {row.count} repositories are shown.
+        {t('count.repoMore', { count: row.count })}
       </p>
     );
   }
   if (row.kind === 'failed') {
     return (
       <p className="list-note list-note-error" data-testid={`changes-repo-error-${row.name}`} title={row.message}>
-        {row.name} could not be read. {row.message}
+        {t('changes.repoError', { name: row.name })} {row.message}
       </p>
     );
   }
@@ -344,7 +345,7 @@ function Row({ row, ...props }: { row: ListRow } & RowProps) {
   if (row.kind === 'repo') {
     const { state, group, name } = row;
     const isClean = group === 'clean';
-    const branch = state.head.branch ?? `detached at ${state.head.oid?.slice(0, 7)}`;
+    const branch = state.head.branch ?? t('header.detachedAt', { oid: state.head.oid?.slice(0, 7) ?? '' });
     const label = (
       <>
         {isClean ? <RiGitRepositoryLine /> : chevron}
@@ -378,9 +379,9 @@ function Row({ row, ...props }: { row: ListRow } & RowProps) {
           type="button"
           className="repo-branch-button"
           data-testid={`changes-repo-branches-button-${group}-${name}`}
-          aria-label={`Switch branch of ${name}: ${branch}`}
+          aria-label={t('header.branchAria', { name, branch })}
           aria-haspopup="dialog"
-          title={`Switch branch of ${name}`}
+          title={t('header.repoBranches', { name })}
           onClick={(event) => props.onBranches(state.root, event.currentTarget)}
         >
           <RiGitBranchLine aria-hidden />
@@ -395,7 +396,7 @@ function Row({ row, ...props }: { row: ListRow } & RowProps) {
         <span className="row-actions">
           <IconButton
             testId={`changes-repo-menu-button-${group}-${name}`}
-            label={`More actions for ${name}`}
+            label={t('header.repoMore', { name })}
             onClick={(event) => {
               const box = event.currentTarget.getBoundingClientRect();
               props.onRepoMenu(state.root, box.left, box.bottom + 4, event.currentTarget);
@@ -403,7 +404,7 @@ function Row({ row, ...props }: { row: ListRow } & RowProps) {
           >
             <RiMoreLine />
           </IconButton>
-          <RowGroupActions testId="changes-repo" record={`${group}-${name}`} group={group} label={`in ${name}`} targets={row.targets} {...props} />
+          <RowGroupActions testId="changes-repo" record={`${group}-${name}`} group={group} label={t('changes.inRepo', { name })} targets={row.targets} {...props} />
         </span>
       </div>
     );
@@ -420,12 +421,12 @@ function Row({ row, ...props }: { row: ListRow } & RowProps) {
       return (
         <button {...toggle} className="tree-row clean-row muted">
           {chevron}
-          {row.count} {row.count === 1 ? 'repository' : 'repositories'} without changes
+          {t('changes.reposWithoutChanges', { count: row.count })}
         </button>
       );
     }
     const { group, targets, repoCount, repo } = row;
-    const move = group === 'staged' ? 'Unstage' : 'Stage';
+    const move = group === 'staged' ? t('changes.action.unstage') : t('changes.action.stage');
     const isMovable = (group === 'staged' || group === 'unstaged') && targets.length > 0;
     const chosen = isMovable ? props.markedTargetsFor(group) : [];
     const countOf = (targets: Target[]) => targets.reduce((sum, { files }) => sum + files.length, 0);
@@ -433,13 +434,13 @@ function Row({ row, ...props }: { row: ListRow } & RowProps) {
     const selected = chosen.filter(({ root }) => !repo || root === repo.root);
     const selectedCount = countOf(selected);
     // One commit goes to each repository, so the staged ones say how many that is.
-    const where = group === 'staged' && repoCount ? ` in ${repoCount} ${repoCount === 1 ? 'repository' : 'repositories'}` : '';
+    const where = group === 'staged' && repoCount ? t(repoCount === 1 ? 'changes.inOneRepo' : 'changes.inRepos', { repos: repoCount }) : '';
     return (
       <div className={repo ? 'group-row group-row-nested row' : 'group-row row'} data-group={group}>
         <button {...toggle} className="row-open group-toggle">
-          <span className="group-label">{GROUP_LABELS[group]}</span>
+          <span className="group-label">{t(GROUP_LABELS[group])}</span>
           <span className="group-count">
-            {row.count.toLocaleString('en-US')}
+            {formatNumber(row.count)}
             {where}
           </span>
           <RiArrowDownSLine className="chevron" />
@@ -450,7 +451,7 @@ function Row({ row, ...props }: { row: ListRow } & RowProps) {
               <button
                 type="button"
                 className="group-move"
-                title={selectedCount === 1 ? `${move} the selected file` : `${move} the ${selectedCount} selected files`}
+                title={selectedCount === 1 ? t('changes.selectedOneTitle', { action: move }) : t('changes.selectedManyTitle', { action: move, count: selectedCount })}
                 data-testid={`changes-group-${move.toLowerCase()}-selected-button${suffix}`}
                 disabled={isBusy}
                 onClick={() => void actions.move(group, selected)}
@@ -462,13 +463,13 @@ function Row({ row, ...props }: { row: ListRow } & RowProps) {
               <>
                 {/* Across several repositories, each one's own row discards it. */}
                 {group === 'unstaged' && repoCount === undefined && canDiscard(targets) ? (
-                  <IconButton testId={`changes-group-discard-button${suffix}`} label={repo ? `Discard all in ${repo.name}` : 'Discard all changes'} disabled={isBusy} onClick={() => actions.discard(targets)}>
+                  <IconButton testId={`changes-group-discard-button${suffix}`} label={repo ? t('changes.discardAllIn', { name: repo.name }) : t('changes.discardAll')} disabled={isBusy} onClick={() => actions.discard(targets)}>
                     <RiArrowGoBackLine />
                   </IconButton>
                 ) : null}
                 <IconButton
                   testId={`changes-group-${move.toLowerCase()}-button${suffix}`}
-                  label={repo ? `${move} all in ${repo.name}` : `${move} all changes`}
+                  label={repo ? t('changes.allIn', { action: move, name: repo.name }) : t('changes.allAction', { action: move })}
                   disabled={isBusy}
                   onClick={() => (repo ? void actions.move(group, targets) : actions.moveAll(group, targets, props.isFiltered))}
                 >
@@ -498,7 +499,7 @@ function Row({ row, ...props }: { row: ListRow } & RowProps) {
         </button>
         {row.targets.length > 0 ? (
           <span className="row-actions">
-            <RowGroupActions testId="changes-folder" record={`${row.group}-${row.id}`} group={row.group} label={`in ${row.id}`} targets={row.targets} {...props} />
+            <RowGroupActions testId="changes-folder" record={`${row.group}-${row.id}`} group={row.group} label={t('changes.inRepo', { name: row.id })} targets={row.targets} {...props} />
           </span>
         ) : null}
       </div>
@@ -512,7 +513,7 @@ function Row({ row, ...props }: { row: ListRow } & RowProps) {
   const act = (run: (targets: Target[]) => void) => {
     if (!isBusy) run(props.filesFor(row));
   };
-  const move = group === 'staged' ? 'Unstage' : 'Stage';
+  const move = group === 'staged' ? t('changes.action.unstage') : t('changes.action.stage');
   return (
     <div
       className="file-row row"
@@ -530,7 +531,7 @@ function Row({ row, ...props }: { row: ListRow } & RowProps) {
         data-key={row.key}
         data-selected={isMarked}
         aria-current={isSelected}
-        title={file.kind === 'nested' ? `${file.path}\nThis folder is its own repository.` : file.origPath ? `${file.origPath} → ${file.path}` : file.path}
+        title={file.kind === 'nested' ? t('changes.nestedRepoTitle', { path: file.path }) : file.origPath ? `${file.origPath} → ${file.path}` : file.path}
         data-testid={`changes-file-row-${group}-${row.id}`}
         onClick={(event) => props.onPick(row, event)}
         onKeyDown={(event) => {
@@ -571,7 +572,7 @@ function Row({ row, ...props }: { row: ListRow } & RowProps) {
       {hasActions ? (
         <span className="row-actions">
           {group === 'unstaged' && isDiscardable(file) ? (
-            <IconButton testId={`changes-file-discard-button-${row.id}`} label="Discard changes" disabled={isBusy} onClick={() => act(actions.discard)}>
+            <IconButton testId={`changes-file-discard-button-${row.id}`} label={t('diff.discardChanges')} disabled={isBusy} onClick={() => act(actions.discard)}>
               <RiArrowGoBackLine />
             </IconButton>
           ) : null}
@@ -595,11 +596,11 @@ function FoldedCount({ row }: { row: Extract<ListRow, { kind: 'repo' }> }) {
   const { staged, unstaged, conflicted } = row.state;
   return (
     <span className="muted counts row-count">
-      {conflicted.length > 0 ? <span className="conflicted-count">{conflicted.length} in conflict</span> : null}
-      {staged.length > 0 ? <span className="staged-count">{staged.length} staged</span> : null}
+      {conflicted.length > 0 ? <span className="conflicted-count">{t('count.filesInConflict', { count: conflicted.length })}</span> : null}
+      {staged.length > 0 ? <span className="staged-count">{t('changes.stagedCount', { count: staged.length })}</span> : null}
       {unstaged.length > 0 ? (
         <span>
-          {unstaged.length} {unstaged.length === 1 ? 'change' : 'changes'}
+          {t('changes.changesCount', { count: unstaged.length })}
         </span>
       ) : null}
     </span>
@@ -620,8 +621,8 @@ function RepoActivity({ name, state, group, isBusy, onPublish }: { name: string;
       type="button"
       className="repo-publish"
       data-testid={`changes-repo-publish-button-${group}-${name}`}
-      aria-label={`Publish ${name}`}
-      title="Publish this branch"
+      aria-label={t('header.publishName', { name })}
+      title={t('header.publishThisBranch')}
       disabled={isBusy}
       onClick={() => onPublish(state.root)}
     >
@@ -636,13 +637,13 @@ function RowGroupActions(
 ): ReactNode {
   const { group, targets, actions } = props;
   if ((group !== 'staged' && group !== 'unstaged') || targets.length === 0) return null;
-  const move = group === 'staged' ? 'Unstage' : 'Stage';
+  const move = group === 'staged' ? t('changes.action.unstage') : t('changes.action.stage');
   return (
     <>
       {group === 'unstaged' && canDiscard(targets) ? (
         <IconButton
           testId={`${props.testId}-discard-button-${props.record}`}
-          label={`Discard all ${props.label}`}
+          label={t('changes.discardAllProp', { label: props.label })}
           disabled={props.isBusy}
           onClick={() => actions.discard(targets)}
         >
@@ -651,7 +652,7 @@ function RowGroupActions(
       ) : null}
       <IconButton
         testId={`${props.testId}-${move.toLowerCase()}-button-${props.record}`}
-        label={`${move} all ${props.label}`}
+        label={t('changes.allActionProp', { action: move, label: props.label })}
         disabled={props.isBusy}
         onClick={() => void actions.move(group, targets)}
       >

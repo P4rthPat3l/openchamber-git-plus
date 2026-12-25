@@ -1,10 +1,11 @@
 import type { Job, StateAnswer } from '../contract.ts';
+import { t } from './i18n.ts';
 import { post, toFailure, type Host } from './service.ts';
 
 const POLL_MS = 500;
 // The host answers within 20 seconds, or at once when the service is gone.
 const MAX_UNREACHABLE = 20;
-export const LOST = 'Git+ lost track of this action. Check the repository.';
+export const lostMessage = () => t('states.lostTrack');
 
 /** The repository's job with this ID, or nothing while the service cannot be reached. */
 async function readJob(host: Host, root: string, viewId: string, id: string): Promise<Job | undefined> {
@@ -15,7 +16,7 @@ async function readJob(host: Host, root: string, viewId: string, id: string): Pr
     if (toFailure(error).code === 'UNREACHABLE') return undefined;
     throw error;
   }
-  if (state.kind !== 'repo' || state.job?.id !== id) throw new Error(LOST);
+  if (state.kind !== 'repo' || state.job?.id !== id) throw new Error(lostMessage());
   return state.job;
 }
 
@@ -37,7 +38,7 @@ export async function waitForJob(
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
     const next = await readJob(host, request.repo, viewId, request.jobId);
     unreachable = next ? 0 : unreachable + 1;
-    if (unreachable === MAX_UNREACHABLE) throw new Error(LOST);
+    if (unreachable === MAX_UNREACHABLE) throw new Error(lostMessage());
     job = next ?? job;
   }
   return job;

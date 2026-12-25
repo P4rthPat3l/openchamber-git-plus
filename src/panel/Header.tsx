@@ -3,11 +3,10 @@ import type { MouseEvent, ReactNode } from 'react';
 import type { Repo } from './changes/rows.ts';
 import { blockedBy } from './commands.ts';
 import type { MenuAt, MenuItem } from './ContextMenu.tsx';
+import { t } from './i18n.ts';
 import { IconButton } from './kit.tsx';
 import { baseName } from './paths.ts';
 import type { Sync } from './sync.ts';
-
-const commits = (amount: number) => `${amount} ${amount === 1 ? 'commit' : 'commits'}`;
 
 function SyncButton(props: { testId: string; label: string; title: string; disabled?: boolean; onClick: (event: MouseEvent<HTMLButtonElement>) => void; children: ReactNode }) {
   return (
@@ -23,6 +22,7 @@ export function BranchRow(props: { repo: Repo; isBusy: boolean; sync: Sync; /** 
   const { head, upstream } = repo.state;
   const blocked = blockedBy(repo);
   const isDisabled = isBusy || blocked !== undefined;
+  const commits = (amount: number) => t('count.commit', { count: amount });
 
   return (
     <span className="header-title">
@@ -33,27 +33,27 @@ export function BranchRow(props: { repo: Repo; isBusy: boolean; sync: Sync; /** 
         data-size="sm"
         data-testid="branch-menu-button"
         aria-haspopup="dialog"
-        title={head.branch ?? 'Detached HEAD'}
+        title={head.branch ?? t('header.detached')}
         onClick={(event) => props.onBranches(event.currentTarget)}
       >
         <RiGitBranchLine className="branch-icon" />
         <span className="path-name" data-testid="branch-name">
-          {head.branch ?? `detached at ${head.oid?.slice(0, 7)}`}
+          {head.branch ?? t('header.detachedAt', { oid: head.oid?.slice(0, 7) ?? '' })}
         </span>
         <RiArrowDownSLine />
       </button>
       {props.job ?? (head.branch === null ? null : !upstream ? (
-        <SyncButton testId="sync-publish-button" label="Publish" title={blocked ?? 'Publish this branch'} disabled={isDisabled} onClick={() => sync.push(repo)}>
+        <SyncButton testId="sync-publish-button" label={t('header.publish')} title={blocked ?? t('header.publishThisBranch')} disabled={isDisabled} onClick={() => sync.push(repo)}>
           <RiUploadCloud2Line />
-          <span className="sync-label">Publish</span>
+          <span className="sync-label">{t('header.publish')}</span>
         </SyncButton>
       ) : upstream.behind || upstream.ahead ? (
         <span className="sync">
           {upstream.behind ? (
             <SyncButton
               testId="sync-pull-button"
-              label={`Pull ${commits(upstream.behind)}`}
-              title={blocked ?? `Pull ${commits(upstream.behind)} from ${upstream.remote}/${upstream.branch}`}
+              label={t('header.pull', { commits: commits(upstream.behind) })}
+              title={blocked ?? t('header.pullFrom', { commits: commits(upstream.behind), remote: `${upstream.remote}/${upstream.branch}` })}
               disabled={isDisabled}
               onClick={() => sync.pull(repo, 'pull')}
             >
@@ -64,8 +64,8 @@ export function BranchRow(props: { repo: Repo; isBusy: boolean; sync: Sync; /** 
           {upstream.ahead ? (
             <SyncButton
               testId="sync-push-button"
-              label={`Push ${commits(upstream.ahead)}`}
-              title={blocked ?? `Push ${commits(upstream.ahead)} to ${upstream.remote}/${upstream.branch}`}
+              label={t('header.push', { commits: commits(upstream.ahead) })}
+              title={blocked ?? t('header.pushTo', { commits: commits(upstream.ahead), remote: `${upstream.remote}/${upstream.branch}` })}
               disabled={isDisabled}
               onClick={() => sync.push(repo)}
             >
@@ -75,7 +75,7 @@ export function BranchRow(props: { repo: Repo; isBusy: boolean; sync: Sync; /** 
           ) : null}
         </span>
       ) : (
-        <IconButton testId="sync-fetch-button" label="Fetch" disabled={isBusy} onClick={() => void sync.run(repo, { action: 'fetch' })}>
+        <IconButton testId="sync-fetch-button" label={t('header.fetch')} disabled={isBusy} onClick={() => void sync.run(repo, { action: 'fetch' })}>
           <RiRefreshLine />
         </IconButton>
       ))}
@@ -88,10 +88,18 @@ export function FolderSync({ repos, isBusy, sync, onMenu }: { repos: Repo[]; isB
   const total = (side: 'ahead' | 'behind') => repos.reduce((sum, { state }) => sum + (state.upstream?.[side] ?? 0), 0);
   const [behind, ahead] = [total('behind'), total('ahead')];
   const publishes: MenuItem[] = [];
+  const commits = (amount: number) => t('count.commit', { count: amount });
   const syncs = repos.flatMap((repo): MenuItem[] => {
     const { name, state } = repo;
     const isDisabled = isBusy || blockedBy(repo) !== undefined;
-    const item = (action: string, hint: string | undefined, onPick: () => void) => ({ id: `${action}:${state.root}`, testId: `folder-sync-${action.toLowerCase()}-button-${name}`, label: `${action} ${name}`, hint, isDisabled, onPick });
+    const item = (action: 'Publish' | 'Pull' | 'Push', hint: string | undefined, onPick: () => void) => ({
+      id: `${action}:${state.root}`,
+      testId: `folder-sync-${action.toLowerCase()}-button-${name}`,
+      label: action === 'Publish' ? t('header.publishName', { name }) : action === 'Pull' ? t('header.pullName', { name }) : t('header.pushName', { name }),
+      hint,
+      isDisabled,
+      onPick,
+    });
     if (state.head.branch === null) return [];
     if (!state.upstream) {
       publishes.push(item('Publish', undefined, () => sync.push(repo)));
@@ -104,7 +112,7 @@ export function FolderSync({ repos, isBusy, sync, onMenu }: { repos: Repo[]; isB
   });
   const items = [...syncs, ...publishes];
   if (items.length === 0) return null;
-  const label = [behind ? `${commits(behind)} to pull` : null, ahead ? `${commits(ahead)} to push` : null].filter(Boolean).join(', ') || 'Branches to publish';
+  const label = [behind ? t('header.behindFolder', { commits: commits(behind) }) : null, ahead ? t('header.aheadFolder', { commits: commits(ahead) }) : null].filter(Boolean).join(', ') || t('header.syncFolder');
   return (
     <span className="sync">
       <SyncButton

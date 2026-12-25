@@ -3,6 +3,7 @@ import type { Branch, ConflictPart, IntegratePreview, IntegrateRequest, Operatio
 import type { Actions } from '../actions.ts';
 import type { Repo } from '../changes/rows.ts';
 import { output } from '../details.tsx';
+import { t } from '../i18n.ts';
 import { post, toFailure, type Host } from '../service.ts';
 
 export type Conflicts = ReturnType<typeof conflictCommands>;
@@ -11,18 +12,15 @@ export type SideChoice = Exclude<ResolveRequest['choice'], 'merged'>;
 
 // The service and the host both take this much.
 const MAX_PROMPT = 16_000;
-const HERE = 'Current chat';
-const NEW = 'New session';
-
-const commits = (count: number) => `${count.toLocaleString('en-US')} ${count === 1 ? 'commit' : 'commits'}`;
+const commits = (count: number) => t('count.commit', { count });
 
 const VERBS: Record<Operation['kind'], (operation: Operation) => string> = {
-  merge: ({ current, incoming }) => `Merging ${incoming} into ${current}`,
-  rebase: ({ branch, current, isCleanup }) => (isCleanup ? `Editing commits of ${branch}` : `Rebasing ${branch ?? 'a detached HEAD'} onto ${current}`),
-  am: () => 'Applying a patch series',
-  'cherry-pick': ({ current, incoming }) => `Cherry-picking ${incoming} onto ${current}`,
-  revert: ({ current, stopped }) => `Reverting ${stopped?.oid.slice(0, 7) ?? 'commits'} on ${current}`,
-  stash: ({ current }) => `Applying a stash on ${current}`,
+  merge: ({ current, incoming }) => t('conflicts.title.merge', { incoming, current }),
+  rebase: ({ branch, current, isCleanup }) => (isCleanup ? t('conflicts.title.cleanup', { branch }) : branch ? t('conflicts.title.rebase', { branch, current }) : t('conflicts.title.rebaseDetached', { current })),
+  am: () => t('conflicts.title.am'),
+  'cherry-pick': ({ current, incoming }) => t('conflicts.title.cherryPick', { incoming, current }),
+  revert: ({ current, stopped }) => t('conflicts.title.revert', { oid: stopped?.oid.slice(0, 7) ?? t('count.commit', { count: 2 }), current }),
+  stash: ({ current }) => t('conflicts.title.stash', { current }),
 };
 
 /** What the operation does, in a form that names both sides. */
@@ -57,7 +55,7 @@ export function conflictCommands({ host, actions }: { host: Host; actions: Actio
       return void actions.report(`compare with ${full}`, toFailure(error));
     }
     const { oid, missing, commits: moved, pushed, merges } = preview;
-    if (missing === 0) return void host.toast({ kind: 'info', message: `${head.branch} already has every commit of ${full}.` });
+    if (missing === 0) return void host.toast({ kind: 'info', message: t('conflicts.alreadyHas', { branch: head.branch, full }) });
 
     const start = (options: { noFf?: boolean; autostash?: boolean }) =>
       void actions.write(action, async () => {
@@ -66,10 +64,10 @@ export function conflictCommands({ host, actions }: { host: Host; actions: Actio
         if (job.status !== 'failed' || !job.error) return;
         actions.ask({
           testId: 'integrate-error-dialog',
-          title: `Could not ${action} ${full}`,
+          title: t('conflicts.integrateError', { action: t(action === 'merge' ? 'operation.merge' : 'operation.rebase'), full }),
           body: job.error.message,
           details: output(job.error.output),
-          confirmLabel: 'Close',
+          confirmLabel: t('common.close'),
           onConfirm: () => {},
         });
       });
@@ -77,23 +75,23 @@ export function conflictCommands({ host, actions }: { host: Host; actions: Actio
     if (action === 'merge') {
       return actions.ask({
         testId: 'merge-dialog',
-        title: `Merge ${full} into ${head.branch}`,
-        body: `${commits(moved)} will be merged. Git fast-forwards when it can.${actions.warning}`,
-        fields: [{ id: 'no-ff', label: 'Always create a merge commit', value: '', isToggle: true }],
-        confirmLabel: 'Merge',
+        title: t('conflicts.merge.title', { full, branch: head.branch }),
+        body: t('conflicts.merge.body', { commits: commits(moved), warning: actions.warning }),
+        fields: [{ id: 'no-ff', label: t('conflicts.merge.noFf'), value: '', isToggle: true }],
+        confirmLabel: t('operation.merge'),
         onConfirm: (values) => start({ noFf: values['no-ff'] === 'true' }),
       });
     }
-    let body = `${commits(moved)} ${moved === 1 ? 'is' : 'are'} replayed.`;
-    if (pushed > 0) body += ` ${pushed.toLocaleString('en-US')} ${pushed === 1 ? 'commit is' : 'commits are'} already pushed, so you will need to force push afterwards.`;
-    if (merges > 0) body += ' Merge commits are left out.';
+    let body = t(moved === 1 ? 'conflicts.rebase.replayedOne' : 'conflicts.rebase.replayedMany', { commits: commits(moved) });
+    if (pushed > 0) body += ` ${t(pushed === 1 ? 'conflicts.rebase.pushedOne' : 'conflicts.rebase.pushedMany', { count: pushed })}`;
+    if (merges > 0) body += ` ${t('conflicts.rebase.mergeLeftOut')}`;
     const isDirty = staged.length > 0 || unstaged.some(({ status }) => status !== '?');
     actions.ask({
       testId: 'rebase-dialog',
-      title: `Rebase ${head.branch} onto ${full}`,
+      title: t('conflicts.rebase.title', { branch: head.branch, full }),
       body: `${body}${actions.warning}`,
-      fields: isDirty ? [{ id: 'autostash', label: 'Stash uncommitted changes and restore after', value: 'true', isToggle: true }] : [],
-      confirmLabel: 'Rebase',
+      fields: isDirty ? [{ id: 'autostash', label: t('conflicts.rebase.autostash'), value: 'true', isToggle: true }] : [],
+      confirmLabel: t('operation.rebase'),
       onConfirm: ({ autostash }) => start({ autostash: autostash === 'true' }),
     });
   };
@@ -107,9 +105,9 @@ export function conflictCommands({ host, actions }: { host: Host; actions: Actio
       if (failed?.code !== 'NEEDS_CONFIRM') return;
       actions.ask({
         testId: 'overwrite-edits-dialog',
-        title: `Overwrite your edits to ${name}?`,
-        body: `The file was edited after the conflict. Taking a side rebuilds or deletes it, and those edits are lost.${actions.warning}`,
-        confirmLabel: 'Overwrite',
+        title: t('conflicts.overwrite.title', { name }),
+        body: t('conflicts.overwrite.body', { warning: actions.warning }),
+        confirmLabel: t('conflicts.overwrite.confirm'),
         isDestructive: true,
         onConfirm: () => void send(entry?.fingerprint),
       });
@@ -129,17 +127,19 @@ export function conflictCommands({ host, actions }: { host: Host; actions: Actio
   };
 
   /** Sends the text to the open chat or to a new one. */
-  const askAgent = (repo: Repo, title: string, body: string, text: string) =>
-    actions.ask({
+  const askAgent = (repo: Repo, title: string, body: string, text: string) => {
+    const here = t('conflicts.here');
+    const next = t('conflicts.newSession');
+    return actions.ask({
       testId: 'ask-agent-dialog',
       title,
       body,
-      fields: [{ id: 'session', label: 'Send to', value: HERE, options: [HERE, NEW] }],
-      confirmLabel: 'Send',
+      fields: [{ id: 'session', label: t('common.to'), value: here, options: [here, next] }],
+      confirmLabel: t('conflicts.send'),
       onConfirm: ({ session }) => {
         void (async () => {
           try {
-            if (session === NEW) {
+            if (session === next) {
               const { sessionId } = await post<SessionAnswer>(host, '/session', { repo: repo.state.root, prompt: text });
               await host.openSession(sessionId);
             } else {
@@ -148,25 +148,26 @@ export function conflictCommands({ host, actions }: { host: Host; actions: Actio
           } catch (error) {
             const code = error instanceof HostRequestError ? error.code : undefined;
             let reason = toFailure(error).message;
-            if (code === 'NO_SESSION') reason = 'no chat is open. Choose New session instead.';
-            if (code === 'SESSION_BUSY') reason = 'the chat is busy. Wait for it, or choose New session.';
-            await host.toast({ kind: 'error', message: `Could not ask the agent: ${reason}` });
+            if (code === 'NO_SESSION') reason = t('toast.noChat');
+            if (code === 'SESSION_BUSY') reason = t('toast.chatBusy');
+            await host.toast({ kind: 'error', message: t('toast.couldNotAskAgent', { reason }) });
           }
         })();
       },
     });
+  };
 
   const askToResolve = (repo: Repo) => {
     const { operation } = repo.state;
     if (!operation) return;
-    const body = 'Sends the names of the conflicted files and of both sides. What the agent changes stays unresolved until you mark it.';
-    askAgent(repo, 'Ask agent to resolve', body, conflictPrompt(repo, operation));
+    const body = t('conflicts.askResolve.body');
+    askAgent(repo, t('conflicts.askResolve.title'), body, conflictPrompt(repo, operation));
   };
 
   /** A hook says at the end of its output what is wrong. */
   const askToFix = (repo: Repo, failure: string) => {
     const start = `Git could not commit in the repository ${repo.state.root}. Fix what this output reports. Do not commit, I will do that.\n\n`;
-    askAgent(repo, 'Ask agent to fix', 'Sends the end of the output of the failed commit.', `${start}${failure.slice(start.length - MAX_PROMPT)}`);
+    askAgent(repo, t('conflicts.askFix.title'), t('conflicts.askFix.body'), `${start}${failure.slice(start.length - MAX_PROMPT)}`);
   };
 
   return { integrate, resolve, apply, askToResolve, askToFix };

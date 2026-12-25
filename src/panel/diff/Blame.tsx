@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import type { BlameAnswer, BlameCommit, BlameRequest, DiffRow } from '../../contract.ts';
 import { ago } from '../history/labels.tsx';
+import { t } from '../i18n.ts';
 import { post, toFailure, type Host } from '../service.ts';
 import { Code, tokensOf, useRows, useTextWidth, type ChangeNav } from './DiffView.tsx';
 import { rowKey, type Jump } from './Find.tsx';
@@ -74,7 +75,7 @@ export function BlameView({ blame, rows, tokens, isWrapped, top, jump, onOpen }:
           const isFirst = item.index === 0 || commitAt(item.index - 1)?.oid !== oid;
           const title = oid
             ? `${oid.slice(0, 7)} · ${new Date(time * 1000).toLocaleDateString(undefined, { dateStyle: 'medium' })} · ${subject}`
-            : 'Not committed';
+            : t('blame.notCommitted');
           const open = oid ? () => onOpen({ ...commit, oid }) : undefined;
           let who = null;
           if (isFirst) {
@@ -84,7 +85,7 @@ export function BlameView({ blame, rows, tokens, isWrapped, top, jump, onOpen }:
                 <span>{ago(time)}</span>
               </>
             ) : (
-              <span className="blame-author">Not committed</span>
+              <span className="blame-author">{t('blame.notCommitted')}</span>
             );
           }
           return (
@@ -92,7 +93,7 @@ export function BlameView({ blame, rows, tokens, isWrapped, top, jump, onOpen }:
               <div className="unified-row" data-run-start={isFirst && item.index > 0}>
                 <span className="blame-gutter" title={title}>
                   {isFirst && open ? (
-                    <button type="button" className="blame-run" data-testid={`diff-blame-run-${item.index + 1}`} aria-label={`${author}, ${ago(time)}: open commit ${oid?.slice(0, 7)}`} onClick={open}>
+                    <button type="button" className="blame-run" data-testid={`diff-blame-run-${item.index + 1}`} aria-label={t('blame.openCommit', { author, ago: ago(time), oid: oid?.slice(0, 7) ?? '' })} onClick={open}>
                       {who}
                     </button>
                   ) : (

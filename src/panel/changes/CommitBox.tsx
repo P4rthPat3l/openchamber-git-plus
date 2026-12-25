@@ -2,12 +2,13 @@ import { RiAiGenerate2Line, RiArrowDownSLine, RiArrowUpSLine, RiCloseLine, RiGit
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { HeadAnswer, Operation, RepoState } from '../../contract.ts';
 import { fileCountLabel, pathsOf, type Actions, type Target } from '../actions.ts';
-import { blockedBy, FINISH_LABELS } from '../commands.ts';
+import { blockedBy, finishKey } from '../commands.ts';
 import type { Conflicts } from '../conflicts/commands.ts';
 import { inConflict } from '../conflicts/labels.ts';
 import { ContextMenu, type MenuAt, type MenuItem } from '../ContextMenu.tsx';
+import { t } from '../i18n.ts';
 import { Checkbox, CopyButton, IconButton, TextButton } from '../kit.tsx';
-import { LOST } from '../jobs.ts';
+import { lostMessage } from '../jobs.ts';
 import { Resizer } from '../Resizer.tsx';
 import { post, postPaths, toFailure, type Host } from '../service.ts';
 import type { PushAction, Sync } from '../sync.ts';
@@ -86,18 +87,18 @@ export function CommitBox(props: {
     (actions.job?.kind === 'commit' ? actions.job : undefined) ??
     repos.flatMap(({ state }) => (state.job?.status === 'running' && state.job.kind === 'commit' ? [{ root: state.root, id: state.job.id }] : []))[0];
 
-  let hint = stagedCount === 0 ? 'Nothing staged' : props.isSingle ? `${stagedCount.toLocaleString('en-US')} staged` : `${fileCountLabel(stagedCount)} in ${withStaged.length} ${withStaged.length === 1 ? 'repository' : 'repositories'}`;
+  let hint = stagedCount === 0 ? t('commit.nothingStaged') : props.isSingle ? t('commit.staged', { count: stagedCount }) : t(withStaged.length === 1 ? 'commit.stagedInRepo' : 'commit.stagedInRepos', { files: fileCountLabel(stagedCount), repos: withStaged.length });
   const conflictedNames = conflicted.map(({ name }) => name).join(', ');
   if (operation) {
-    hint = first?.state.conflicted.length ? inConflict(first.state.conflicted.length) : 'Nothing in conflict';
+    hint = first?.state.conflicted.length ? inConflict(first.state.conflicted.length) : t('commit.nothingInConflict');
   } else if (conflicted.length > 0 && (amend || (ready.length === 0 && stageable.length === 0))) {
-    hint = 'Resolve the conflicts before committing.';
+    hint = t('commit.resolveConflicts');
   } else if (conflicted.length > 0) {
-    hint += `. ${conflictedNames} has conflicts and is left out.`;
+    hint += `. ${t('commit.leftOutConflicts', { conflicts: conflictedNames })}`;
   }
-  if (open.length > 0) hint += `. ${open.map(({ name }) => name).join(', ')} is stopped part way and is left out.`;
+  if (open.length > 0) hint += `. ${t('commit.leftOutStopped', { names: open.map(({ name }) => name).join(', ') })}`;
 
-  const title = operation ? FINISH_LABELS[operation.kind] : 'Commit';
+  const title = operation ? t(finishKey(operation.kind)) : t('commit.title');
   const isIdle =
     !repos.some(({ state }) => state.operation !== null) && !amend && conflicted.length === 0 && failures.length === 0 && job === undefined && !isGenerating;
   if (prevStaged.current === null) prevStaged.current = stagedCount;
@@ -129,7 +130,7 @@ export function CommitBox(props: {
     }
   }, [isCollapsed]);
 
-  const commitLabel = job ? 'Committing…' : operation ? FINISH_LABELS[operation.kind] : amend ? 'Amend commit' : 'Commit';
+  const commitLabel = job ? t('jobs.commit') : operation ? t(finishKey(operation.kind)) : amend ? t('commit.amend.label') : t('commit.title');
 
   /** One commit in each repository, one after another. A failure does not stop the others. */
   const commitIn = async (targets: Repo[], pushes?: Map<string, PushAction>) => {
@@ -137,9 +138,8 @@ export function CommitBox(props: {
     const failed: Failure[] = [];
     const fail = (repo: Repo, reason: string, output = '') => {
       const { name } = repo;
-      const where = props.isSingle ? '' : ` in ${name}`;
-      const lost = props.isSingle ? LOST : `${name}: ${LOST}`;
-      failed.push({ repo, name, text: reason === LOST ? lost : `Commit failed${where}: ${reason}`, output });
+      const lost = props.isSingle ? lostMessage() : `${name}: ${lostMessage()}`;
+      failed.push({ repo, name, text: reason === lostMessage() ? lost : t('commit.failed', { where: props.isSingle ? '' : t('operation.inRepo', { name }), reason }), output });
     };
     isCancelled.current = false;
     for (const repo of targets) {
@@ -155,7 +155,7 @@ export function CommitBox(props: {
         });
         if (result.isCancelled) isCancelled.current = true;
         if (result.committed) committed.push(repo);
-        else if (result.status !== 'cancelled') fail(repo, result.error?.message ?? 'Git did not say why', result.error?.output);
+        else if (result.status !== 'cancelled') fail(repo, result.error?.message ?? t('commit.gitDidNotSay'), result.error?.output);
       } catch (error) {
         const failure = toFailure(error);
         fail(repo, failure.message, failure.output);
@@ -184,11 +184,11 @@ export function CommitBox(props: {
 
   /** Commits what is stopped, and lets Git go on from there. It may stop again on the next commit. */
   const finish = (repo: Repo, { id, kind, message: own }: Operation) =>
-    actions.write(FINISH_LABELS[kind].toLowerCase(), async () => {
+    actions.write(t(finishKey(kind)), async () => {
       const request = { repo: repo.state.root, action: 'continue', id, message: own === null ? undefined : message.trim(), noVerify: isSkippingHooks };
       const { status, error } = await actions.runJob('/operation', 'continue', request);
       if (status === 'done') setSkippingHooks(false);
-      if (error) setFailures([{ repo, name: repo.name, text: `Could not ${FINISH_LABELS[kind].toLowerCase()}: ${error.message}`, output: error.output }]);
+      if (error) setFailures([{ repo, name: repo.name, text: t('commit.continueFailed', { action: t(finishKey(kind)), message: error.message }), output: error.output }]);
     });
 
   const run = (isPushed = false) => {
@@ -201,9 +201,9 @@ export function CommitBox(props: {
       if (!amend.isPushed) return send();
       return actions.ask({
         testId: 'amend-pushed-dialog',
-        title: 'Amend a pushed commit?',
-        body: 'This commit is already on a remote. After amending it you will need to force push.',
-        confirmLabel: 'Amend commit',
+        title: t('commit.amendPushed.title'),
+        body: t('commit.amendPushed.body'),
+        confirmLabel: t('commit.amend.label'),
         onConfirm: send,
       });
     }
@@ -217,9 +217,9 @@ export function CommitBox(props: {
     const count = stageable.reduce((sum, { files }) => sum + files.length, 0);
     actions.ask({
       testId: 'stage-commit-dialog',
-      title: 'Stage all and commit?',
-      body: `Nothing is staged. This stages ${fileCountLabel(count)} and commits.`,
-      confirmLabel: 'Stage all and commit',
+      title: t('commit.stageCommit.title'),
+      body: t('commit.stageCommit.body', { count: fileCountLabel(count) }),
+      confirmLabel: t('commit.stageCommit.confirm'),
       onConfirm: () =>
         void actions.write('commit', async () => {
           for (const { root, files } of stageable) await postPaths(host, '/stage', root, pathsOf(files));
@@ -235,7 +235,7 @@ export function CommitBox(props: {
       // An answer for a folder that is no longer open must not replace the draft kept for it.
       if (field.current) setMessage(text);
     } catch (error) {
-      await host.toast({ kind: 'error', message: `Could not generate a message: ${toFailure(error).message}` });
+      await host.toast({ kind: 'error', message: t('toast.couldNotGenerate', { message: toFailure(error).message }) });
     }
     setGenerating(false);
   };
@@ -245,9 +245,9 @@ export function CommitBox(props: {
     if (!message.trim()) return void generate();
     actions.ask({
       testId: 'replace-message-dialog',
-      title: 'Generate a new message?',
-      body: 'The message you typed will be replaced.',
-      confirmLabel: 'Replace',
+      title: t('commit.replaceMessage.title'),
+      body: t('commit.replaceMessage.body'),
+      confirmLabel: t('commit.replaceMessage.confirm'),
       onConfirm: () => void generate(),
     });
   };
@@ -275,7 +275,7 @@ export function CommitBox(props: {
   const canSkipHooks = !operation || (operation.message !== null && conflicted.length === 0);
   const options: MenuItem[] = operation
     ? []
-    : [{ id: 'push', testId: 'commit-menu-push-button', label: 'Commit and push', isDisabled: !canPush, onPick: () => run(true) }];
+    : [{ id: 'push', testId: 'commit-menu-push-button', label: t('commit.commitAndPush'), isDisabled: !canPush, onPick: () => run(true) }];
   const sized: CSSProperties & { '--commit-height'?: string } = height === null ? {} : { '--commit-height': `${height}px` };
 
   if (isCollapsed) {
@@ -303,7 +303,7 @@ export function CommitBox(props: {
     <>
       <Resizer
         testId="commit-resizer"
-        label="Resize commit box"
+        label={t('resizer.commit')}
         axis="y"
         onDrag={setDraggedHeight}
         onResize={(next) => {
@@ -315,7 +315,7 @@ export function CommitBox(props: {
         className={height === null ? 'commit' : 'commit commit-sized'}
         style={sized}
         data-testid="commit-box"
-        aria-label="Commit"
+        aria-label={t('commit.formAria')}
         onFocus={() => setFormFocused(true)}
         onBlur={(event) => {
           const next = event.relatedTarget;
@@ -331,9 +331,9 @@ export function CommitBox(props: {
             type="button"
             className="commit-collapse-button"
             data-testid="commit-collapse-button"
-            aria-label="Collapse commit form"
+            aria-label={t('commit.collapse')}
             aria-expanded={true}
-            title="Collapse commit form"
+            title={t('commit.collapse')}
             onClick={() => {
               setFormFocused(false);
               focusAfterCollapse.current = true;
@@ -345,7 +345,7 @@ export function CommitBox(props: {
         </div>
         {failures.length > 0 ? (
           <div className="commit-failure" data-testid="commit-error" role="alert">
-            <IconButton testId="commit-error-dismiss-button" label="Dismiss" onClick={() => setFailures([])}>
+            <IconButton testId="commit-error-dismiss-button" label={t('common.dismiss')} onClick={() => setFailures([])}>
               <RiCloseLine />
             </IconButton>
             {failures.map(({ name, text, output }) => (
@@ -357,13 +357,13 @@ export function CommitBox(props: {
             <div className="commit-failure-actions">
               {failures[0]?.output ? (
                 <TextButton testId="commit-error-ask-button" onClick={() => failures[0] && props.conflicts.askToFix(failures[0].repo, failures[0].output)}>
-                  <RiAiGenerate2Line className="generate-icon" /> Ask agent to fix
+                  <RiAiGenerate2Line className="generate-icon" /> {t('commit.askAgentFix')}
                 </TextButton>
               ) : null}
               <CopyButton
                 host={host}
                 testId="commit-error-copy-button"
-                label="Copy output"
+                label={t('commit.copyOutput')}
                 // The host refuses more than 32,000 characters.
                 text={failures.map(({ text, output }) => `${text}\n${output}`).join('\n').slice(-32_000)}
               />
@@ -375,26 +375,26 @@ export function CommitBox(props: {
             {canAmend && !operation ? (
               <Checkbox
                 testId="commit-amend-checkbox"
-                label="Amend last commit"
+                label={t('commit.amend')}
                 checked={amend !== undefined}
                 disabled={isBusy || isGenerating}
                 onChange={(isChecked) => (isChecked ? void startAmend() : setAmend(undefined))}
               />
             ) : null}
             {canSkipHooks ? (
-              <Checkbox testId="commit-skip-hooks-checkbox" label="Skip hooks" checked={isSkippingHooks} disabled={isBusy} onChange={setSkippingHooks} />
+              <Checkbox testId="commit-skip-hooks-checkbox" label={t('commit.skipHooks')} checked={isSkippingHooks} disabled={isBusy} onChange={setSkippingHooks} />
             ) : null}
           </div>
           <textarea
             ref={field}
             className="oc-sdk oc-sdk-input commit-message"
             data-testid="commit-message"
-            aria-label="Commit message"
-            placeholder={operation?.message === null ? 'This step needs no message' : 'Commit message'}
+            aria-label={t('commit.message')}
+            placeholder={operation?.message === null ? t('commit.message.fixedPlaceholder') : t('commit.message.placeholder')}
             rows={1}
             value={message}
             readOnly={isReadingHead || isGenerating || job !== undefined || operation?.message === null || operation?.isMessageFixed}
-            title={operation?.isMessageFixed ? 'Git writes this message when the rest is squashed in' : undefined}
+            title={operation?.isMessageFixed ? t('commit.message.fixedTitle') : undefined}
             onChange={(event) => setMessage(event.target.value)}
             onKeyDown={(event) => {
               if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
@@ -405,13 +405,13 @@ export function CommitBox(props: {
           <div className="commit-actions">
             <TextButton
               testId="commit-generate-button"
-              label="Generate commit message"
+              label={t('commit.generateLabel')}
               disabled={isBusy || isGenerating || withStaged.length === 0 || operation?.message === null || operation?.isMessageFixed}
               onClick={askToGenerate}
             >
               {isGenerating ? <RiLoader4Line className="spin" /> : <RiAiGenerate2Line className="generate-icon" />}
               {/* The longer names of the other button need the room. */}
-              {operation || amend ? null : <span className="commit-label">Generate</span>}
+              {operation || amend ? null : <span className="commit-label">{t('commit.generate')}</span>}
             </TextButton>
             <span className="commit-space" />
             {job ? (
@@ -422,7 +422,7 @@ export function CommitBox(props: {
                   post(host, '/job/cancel', { repo: job.root, id: job.id }).catch((error) => actions.report('cancel', toFailure(error)));
                 }}
               >
-                Cancel
+                {t('commit.cancel')}
               </TextButton>
             ) : null}
             <span className="commit-split">
@@ -437,10 +437,10 @@ export function CommitBox(props: {
                   data-variant="default"
                   data-size="sm"
                   data-testid="commit-menu"
-                  aria-label="Commit options"
+                  aria-label={t('commit.options')}
                   aria-haspopup="menu"
                   aria-expanded={menu !== null}
-                  title="Commit options"
+                  title={t('commit.options')}
                   onClick={({ currentTarget }) => {
                     const box = currentTarget.getBoundingClientRect();
                     setMenu({ x: box.right - 180, y: box.top - 4, isAbove: true, origin: currentTarget, items: options });

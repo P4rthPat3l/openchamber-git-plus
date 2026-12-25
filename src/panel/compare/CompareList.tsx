@@ -6,6 +6,7 @@ import { fileCountLabel } from '../actions.ts';
 import { DiffCount, PathLabel, StatusLetter } from '../changes/labels.tsx';
 import type { Repo } from '../changes/rows.ts';
 import { ContextMenu, historyMenu, menuProps, type MenuAt } from '../ContextMenu.tsx';
+import { formatNumber, t } from '../i18n.ts';
 import { FileIcon } from '../icons/FileIcon.tsx';
 import { Button, Empty, SearchField, Select, Spinner } from '../kit.tsx';
 import { post, toFailure, type Host } from '../service.ts';
@@ -103,37 +104,36 @@ export function CompareList(props: {
     if (props.opensOnMove) onPick({ root, from: compared.from, file: next.file });
   };
 
-  const commits = (amount: number) => `${amount.toLocaleString('en-US')} ${amount === 1 ? 'commit' : 'commits'}`;
   let body: ReactNode;
   if (failure) {
     body = (
-      <Empty testId="compare-error" icon={<RiErrorWarningLine />} title="Could not compare this branch" body={failure}>
-        <Button testId="compare-retry-button" label="Retry" variant="outline" size="sm" onClick={() => setRetries((count) => count + 1)} />
+      <Empty testId="compare-error" icon={<RiErrorWarningLine />} title={t('compare.couldNot')} body={failure}>
+        <Button testId="compare-retry-button" label={t('common.retry')} variant="outline" size="sm" onClick={() => setRetries((count) => count + 1)} />
       </Empty>
     );
   } else if (!answer) {
     body = (
       <div className="loading" data-testid="compare-loading">
-        <Spinner testId="compare-spinner" label="Comparing the branch…" />
+        <Spinner testId="compare-spinner" label={t('compare.comparing')} />
       </div>
     );
   } else if (answer.kind === 'no-commits') {
-    body = <Empty testId="compare-no-commits" icon={<RiGitCommitLine />} title="No commits yet" body="Make the first commit to compare branches." />;
+    body = <Empty testId="compare-no-commits" icon={<RiGitCommitLine />} title={t('compare.noCommits.title')} body={t('compare.noCommits.body')} />;
   } else if (answer.kind === 'no-base') {
-    body = <Empty testId="compare-no-base" icon={<RiGitBranchLine />} title="No base branch" body="Choose the branch to compare with." />;
+    body = <Empty testId="compare-no-base" icon={<RiGitBranchLine />} title={t('compare.noBase.title')} body={t('compare.noBase.body')} />;
   } else if (answer.kind === 'unrelated') {
     body = (
       <Empty
         testId="compare-unrelated"
         icon={<RiGitBranchLine />}
-        title="No common commit"
-        body={`${head.branch ?? 'HEAD'} and ${shortName(answer.base)} share no history. Choose another base.`}
+        title={t('compare.noCommon.title')}
+        body={t('compare.noCommon.body', { branch: head.branch ?? 'HEAD', base: shortName(answer.base) })}
       />
     );
   } else if (answer.total === 0) {
-    body = <Empty testId="compare-empty" icon={<RiGitCommitLine />} title="No changes" body={`Nothing differs from ${shortName(answer.base)}.`} />;
+    body = <Empty testId="compare-empty" icon={<RiGitCommitLine />} title={t('compare.empty.title')} body={t('compare.empty.body', { base: shortName(answer.base) })} />;
   } else if (answer.matching === 0) {
-    body = <Empty testId="compare-no-match" icon={<RiSearchLine />} title={`No files match “${filter}”`} />;
+    body = <Empty testId="compare-no-match" icon={<RiSearchLine />} title={t('compare.noMatch', { filter })} />;
   } else {
     body = (
       <>
@@ -160,9 +160,9 @@ export function CompareList(props: {
         </ul>
         {answer.matching > answer.files.length ? (
           <div className="list-note" data-testid="compare-more-files">
-            {answer.files.length.toLocaleString('en-US')} of {answer.matching.toLocaleString('en-US')} are listed.{' '}
+            {t('compare.listed', { shown: formatNumber(answer.files.length), total: formatNumber(answer.matching) })}{' '}
             <button type="button" className="link-button" data-testid="compare-more-files-button" onClick={() => setLimit(answer.files.length + FILES_PAGE)}>
-              Show 200 more
+              {t('compare.showMore', { count: FILES_PAGE })}
             </button>
           </div>
         ) : null}
@@ -174,17 +174,17 @@ export function CompareList(props: {
     <>
       <div className="compare-head" data-testid="compare-head">
         <div className="compare-base">
-          <span className="muted">Compare with</span>
+          <span className="muted">{t('compare.with')}</span>
           <Select testId="compare-base-select" value={chosen} searchable options={options} onChange={props.onBase} />
         </div>
         {compared ? (
           <p className="compare-summary muted" data-testid="compare-summary">
-            {commits(compared.commits)} · {fileCountLabel(compared.total)} <DiffCount additions={compared.additions} deletions={compared.deletions} />
+            {t('count.commit', { count: compared.commits })} · {fileCountLabel(compared.total)} <DiffCount additions={compared.additions} deletions={compared.deletions} />
           </p>
         ) : null}
         {compared && (compared.total > MANY_FILES || search) ? (
           <div className="compare-filter">
-            <SearchField testId="compare-filter" value={search} onChange={setSearch} placeholder={`Filter ${fileCountLabel(compared.total)}`} />
+            <SearchField testId="compare-filter" value={search} onChange={setSearch} placeholder={t('compare.filter', { files: fileCountLabel(compared.total) })} />
           </div>
         ) : null}
       </div>

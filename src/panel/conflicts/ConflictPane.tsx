@@ -4,6 +4,7 @@ import type { ConflictAnswer, ConflictedEntry, ConflictPart, Operation } from '.
 import { PathLabel, StatusLetter } from '../changes/labels.tsx';
 import type { Repo } from '../changes/rows.ts';
 import type { ChangeNav } from '../diff/DiffView.tsx';
+import { t } from '../i18n.ts';
 import { FileIcon } from '../icons/FileIcon.tsx';
 import { Banner, Button, Empty, IconButton, Menu, Spinner, TextButton, useMatches } from '../kit.tsx';
 import { fileSize } from '../paths.ts';
@@ -84,7 +85,7 @@ export function ConflictPane({ host, repo, repoName, operation, entry, isBusy, c
         onClick={() => settle(side)}
       />
     ));
-  const textSides = (isAddedTwice: boolean) => (isAddedTwice ? sides('Use current', 'Use incoming') : sides('Accept all current', 'Accept all incoming'));
+  const textSides = (isAddedTwice: boolean) => (isAddedTwice ? sides(t('conflicts.useCurrent'), t('conflicts.useIncoming')) : sides(t('conflicts.acceptAllCurrent'), t('conflicts.acceptAllIncoming')));
   // Once something is chosen, the file the choice was made in stays in view, whatever happens to the one on disk.
   const text = saved?.answer ?? (answer?.kind === 'text' ? answer : undefined);
   const isStale = saved !== undefined && answer !== undefined && (answer.kind !== 'text' || answer.version !== saved.answer.version);
@@ -113,11 +114,11 @@ export function ConflictPane({ host, repo, repoName, operation, entry, isBusy, c
 
   /** Why Save and stage cannot be used yet. */
   let reason: string | undefined;
-  if (isStale) reason = 'Reload the file to continue.';
-  else if (left > 0) reason = `Choose ${left.toLocaleString('en-US')} more ${left === 1 ? 'result' : 'results'}.`;
-  else if (parts.some((part) => typeof part !== 'string' && part.text.split('\n').some(isConflictEnd))) reason = 'Remove the conflict marker line from the typed text.';
+  if (isStale) reason = t('conflicts.reason.stale');
+  else if (left > 0) reason = t(left === 1 ? 'conflicts.reason.chooseOne' : 'conflicts.reason.chooseMany', { count: left });
+  else if (parts.some((part) => typeof part !== 'string' && part.text.split('\n').some(isConflictEnd))) reason = t('conflicts.reason.marker');
   else if (isTooLong({ repo: root, id: operation.id, path, version: text?.version, parts })) {
-    reason = 'The typed text is too long to send. Edit the file instead.';
+    reason = t('conflicts.reason.tooLong');
   }
 
   let body: ReactNode;
@@ -127,8 +128,8 @@ export function ConflictPane({ host, repo, repoName, operation, entry, isBusy, c
       <>
         {isStale ? (
           <div className="diff-note diff-refused" data-testid="conflict-stale">
-            <span>This file changed on disk. Your choices are for what it held before.</span>
-            <Button testId="conflict-reload-button" label="Reload" variant="outline" size="sm" onClick={reload} />
+            <span>{t('conflicts.stale')}</span>
+            <Button testId="conflict-reload-button" label={t('conflicts.reload')} variant="outline" size="sm" onClick={reload} />
           </div>
         ) : null}
         {text.conflicts ? null : (
@@ -138,8 +139,8 @@ export function ConflictPane({ host, repo, repoName, operation, entry, isBusy, c
               tone="warning"
               title={
                 text.hasSamples
-                  ? 'The file holds marker lines of its own. Fix its conflicts in the file, or take one side.'
-                  : 'The conflict markers do not pair up. Fix them in the file, or take one side.'
+                  ? t('conflicts.broken.samples')
+                  : t('conflicts.broken.markers')
               }
             />
           </div>
@@ -161,27 +162,27 @@ export function ConflictPane({ host, repo, repoName, operation, entry, isBusy, c
     );
   } else if (failure) {
     body = (
-      <Empty testId="conflict-error" icon={<RiAlertLine />} title="Could not read this conflict" body={failure}>
-        <Button testId="conflict-retry-button" label="Retry" variant="outline" size="sm" onClick={() => setRetries((count) => count + 1)} />
+      <Empty testId="conflict-error" icon={<RiAlertLine />} title={t('conflicts.readError')} body={failure}>
+        <Button testId="conflict-retry-button" label={t('common.retry')} variant="outline" size="sm" onClick={() => setRetries((count) => count + 1)} />
       </Empty>
     );
   } else if (!answer) {
     body = (
       <div className="loading" data-testid="conflict-loading">
-        <Spinner testId="conflict-spinner" label="Loading conflict…" />
+        <Spinner testId="conflict-spinner" label={t('conflicts.loading')} />
       </div>
     );
   } else if (answer.kind === 'large') {
     body = (
-      <Empty testId="conflict-large" icon={<RiFileLine />} title="File too large to show" body={`It has over 5,000 lines. ${sideHelp(answer.isAddedTwice)}`}>
+      <Empty testId="conflict-large" icon={<RiFileLine />} title={t('conflicts.largeTitle')} body={t('conflicts.largeBody', { help: sideHelp(answer.isAddedTwice) })}>
         {textSides(answer.isAddedTwice)}
       </Empty>
     );
   } else if (answer.kind === 'whole') {
-    const text = `${name} cannot be merged line by line. It has ${fileSize(answer.current)} in ${current} and ${fileSize(answer.incoming)} in ${incoming}.`;
+    const text = t('conflicts.wholeBody', { name, current: fileSize(answer.current), currentName: current, incoming: fileSize(answer.incoming), incomingName: incoming });
     body = (
-      <Empty testId="conflict-whole" icon={<RiFileLine />} title="Take one version" body={text}>
-        {sides('Use current', 'Use incoming')}
+      <Empty testId="conflict-whole" icon={<RiFileLine />} title={t('conflicts.takeOne')} body={text}>
+        {sides(t('conflicts.useCurrent'), t('conflicts.useIncoming'))}
       </Empty>
     );
   } else if (answer.kind === 'one-sided') {
@@ -191,10 +192,10 @@ export function ConflictPane({ host, repo, repoName, operation, entry, isBusy, c
       <Empty
         testId="conflict-one-sided"
         icon={<RiFileLine />}
-        title={answer.isDeleted ? `Deleted in ${other}` : `Only in ${has}`}
-        body={answer.isDeleted ? `${other} deleted ${name}, and ${has} changed it.` : `${other} has no ${name}.`}
+        title={answer.isDeleted ? t('conflicts.deletedInOther', { other }) : t('conflicts.onlyIn', { has })}
+        body={answer.isDeleted ? t('conflicts.deletedBody', { other, name, has }) : t('conflicts.noFileBody', { other, name })}
       >
-        {isCurrent ? sides('Keep file', 'Delete file', 'incoming') : sides(answer.isDeleted ? 'Keep deleted' : 'Leave it out', answer.isDeleted ? 'Restore incoming' : 'Keep file', 'current')}
+        {isCurrent ? sides(t('conflicts.keepFile'), t('conflicts.deleteFile'), 'incoming') : sides(answer.isDeleted ? t('conflicts.keepDeleted') : t('conflicts.leaveOut'), answer.isDeleted ? t('conflicts.restoreIncoming') : t('conflicts.keepFile'), 'current')}
       </Empty>
     );
   } else if (answer.kind === 'renamed') {
@@ -202,20 +203,20 @@ export function ConflictPane({ host, repo, repoName, operation, entry, isBusy, c
       <Empty
         testId="conflict-renamed"
         icon={<RiFileLine />}
-        title="Renamed two ways"
-        body={`${answer.from} became ${answer.current} in ${current} and ${answer.incoming} in ${incoming}.`}
+        title={t('conflicts.renamed.title')}
+        body={t('conflicts.renamed.body', { from: answer.from, currentName: answer.current, current, incomingName: answer.incoming, incoming })}
       >
-        {sides(`Keep ${answer.current}`, `Keep ${answer.incoming}`)}
+        {sides(t('conflicts.keepName', { name: answer.current }), t('conflicts.keepName', { name: answer.incoming }))}
       </Empty>
     );
   } else if (answer.kind === 'gone') {
     body = (
-      <Empty testId="conflict-gone" icon={<RiFileLine />} title="Neither side has this file" body={`${current} and ${incoming} both renamed or deleted ${name}.`}>
-        <Button testId="conflict-current-button" label="Remove it" variant="outline" size="sm" disabled={isBusy} onClick={() => settle('current')} />
+      <Empty testId="conflict-gone" icon={<RiFileLine />} title={t('conflicts.gone.title')} body={t('conflicts.gone.body', { current, incoming, name })}>
+        <Button testId="conflict-current-button" label={t('conflicts.removeIt')} variant="outline" size="sm" disabled={isBusy} onClick={() => settle('current')} />
       </Empty>
     );
   } else {
-    body = <Empty testId="conflict-submodule" icon={<RiFolderLine />} title="This is a submodule" body="Check out the commit you want inside it, then mark it as resolved." />;
+    body = <Empty testId="conflict-submodule" icon={<RiFolderLine />} title={t('conflicts.submodule.title')} body={t('conflicts.submodule.body')} />;
   }
 
   const position = conflicted.findIndex((other) => other.path === path) + 1;
@@ -226,17 +227,17 @@ export function ConflictPane({ host, repo, repoName, operation, entry, isBusy, c
   let count = markers ? conflictCount(markers) : '';
   if (isEditor) {
     count = conflictCount(total);
-    if (left === 0) count = total === 1 ? 'Chosen' : `All ${total.toLocaleString('en-US')} chosen`;
-    else if (left < total) count = `${left.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} left`;
+    if (left === 0) count = total === 1 ? t('conflicts.count.chosen') : t('conflicts.count.allChosen', { count: total });
+    else if (left < total) count = t('conflicts.count.left', { left, total });
   }
   const isAddedTwice = text?.isAddedTwice ?? false;
   let help = '';
-  if (markers && !isEditor) help = text ? 'Fix the markers in the file, then mark it as resolved.' : 'Need parts of both? Edit the file or ask the agent, then mark it as resolved.';
+  if (markers && !isEditor) help = text ? t('conflicts.help.fix') : t('conflicts.help.mixed');
   return (
     <div className="pane conflict-pane" data-testid="conflict-pane">
       <div className="pane-header">
         {onBack ? (
-          <IconButton testId="conflict-back-button" label="Back to changes" onClick={onBack}>
+          <IconButton testId="conflict-back-button" label={t('conflicts.backChanges')} onClick={onBack}>
             <RiArrowLeftLine />
           </IconButton>
         ) : null}
@@ -254,17 +255,17 @@ export function ConflictPane({ host, repo, repoName, operation, entry, isBusy, c
         {text ? (
           <span className="pane-tools">
             <span className="change-nav" ref={setNavSlot} />
-            <IconButton testId="conflict-wrap-button" label="Wrap lines" isPressed={isWrapped} onClick={() => onWrap(!isWrapped)}>
+            <IconButton testId="conflict-wrap-button" label={t('diff.wrap')} isPressed={isWrapped} onClick={() => onWrap(!isWrapped)}>
               <RiTextWrap />
             </IconButton>
             {isLow && total !== 1 ? (
               <Menu
                 testId="conflict-sides-menu"
-                ariaLabel="Take one side"
+                ariaLabel={t('conflicts.takeOne')}
                 label="⋯"
                 variant="ghost"
                 size="sm"
-                items={(['current', 'incoming'] as const).map((side) => ({ id: side, label: `${isAddedTwice ? 'Use' : 'Accept all'} ${side}`, disabled: isBusy }))}
+                items={(['current', 'incoming'] as const).map((side) => ({ id: side, label: t(isAddedTwice ? 'conflicts.useSide' : 'conflicts.acceptAllSide', { side }), disabled: isBusy }))}
                 onSelect={(id) => settle(id === 'current' ? 'current' : 'incoming')}
               />
             ) : null}
@@ -276,7 +277,7 @@ export function ConflictPane({ host, repo, repoName, operation, entry, isBusy, c
         <div className="conflict-bar">
           {textSides(isAddedTwice)}
           <span className="conflict-help muted" data-testid="conflict-sides" title={sideHelp(isAddedTwice)}>
-            Current is {current}. Incoming is {incoming}.
+            {t('conflicts.currentIncoming', { current, incoming })}
           </span>
         </div>
       ) : null}
@@ -284,7 +285,7 @@ export function ConflictPane({ host, repo, repoName, operation, entry, isBusy, c
       <div className="conflict-bar conflict-bar-end">
         {conflicted.length > 1 ? (
           <span className="conflict-position muted" data-testid="conflict-position">
-            File {position} of {conflicted.length}
+            {t('conflicts.position', { position, total: conflicted.length })}
           </span>
         ) : null}
         {isEditor ? (
@@ -297,12 +298,12 @@ export function ConflictPane({ host, repo, repoName, operation, entry, isBusy, c
         <TextButton testId="conflict-ask-button" onClick={() => conflicts.askToResolve(repo)}>
           <RiAiGenerate2Line />
           <span>
-            Ask agent<span className="ask-more"> to resolve</span>
+            {t('conflicts.askAgent')}<span className="ask-more"> {t('conflicts.askMore')}</span>
           </span>
         </TextButton>
         {isEditor ? (
           <TextButton testId="conflict-apply-button" isPrimary disabled={isBusy || reason !== undefined} title={reason} onClick={() => void apply()}>
-            Save and stage
+            {t('conflicts.saveStage')}
           </TextButton>
         ) : null}
         {canMark ? (
@@ -310,10 +311,10 @@ export function ConflictPane({ host, repo, repoName, operation, entry, isBusy, c
             testId="conflict-mark-button"
             isPrimary
             disabled={isBusy || Boolean(markers)}
-            title={markers ? `${conflictCount(markers)} still marked in the file` : undefined}
+            title={markers ? t('conflicts.stillMarked', { count: markers }) : undefined}
             onClick={() => settle('resolved')}
           >
-            Mark resolved
+            {t('conflicts.markResolved')}
           </TextButton>
         ) : null}
       </div>
@@ -322,4 +323,4 @@ export function ConflictPane({ host, repo, repoName, operation, entry, isBusy, c
 }
 
 const sideHelp = (isAddedTwice: boolean) =>
-  isAddedTwice ? 'Both sides added this file, so this takes one whole version.' : 'Taking a side applies to what is in conflict. What merged cleanly stays.';
+  isAddedTwice ? t('conflicts.sideHelp.both') : t('conflicts.sideHelp.default');

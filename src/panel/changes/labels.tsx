@@ -1,19 +1,21 @@
 import type { FileEntry, RepoState } from '../../contract.ts';
+import { t } from '../i18n.ts';
 import type { ListFile } from './rows.ts';
 
-const STATUS_NAMES = {
-  M: 'Modified',
-  T: 'Type changed',
-  A: 'New file',
-  D: 'Deleted',
-  R: 'Renamed',
-  U: 'Conflicted',
-  '?': 'Untracked',
-} satisfies Record<ListFile['status'], string>;
+const STATUS_KEYS = {
+  M: 'status.modified',
+  T: 'status.typeChanged',
+  A: 'status.newFile',
+  D: 'status.deleted',
+  R: 'status.renamed',
+  U: 'status.conflicted',
+  '?': 'status.untracked',
+} as const satisfies Record<ListFile['status'], string>;
 
 export function StatusLetter({ status }: Pick<ListFile, 'status'>) {
+  const name = t(STATUS_KEYS[status]);
   return (
-    <span className="status" data-status={status} title={STATUS_NAMES[status]} aria-label={STATUS_NAMES[status]}>
+    <span className="status" data-status={status} title={name} aria-label={name}>
       {status === 'U' ? '!' : status}
     </span>
   );
@@ -60,10 +62,10 @@ export function DiffCount({ additions, deletions }: Pick<FileEntry, 'additions' 
 /** Commits to pull and to push. Nothing shows for a branch level with its upstream. */
 export function SyncCounts({ upstream, testId }: Pick<RepoState, 'upstream'> & { testId?: string }) {
   if (!upstream || (!upstream.ahead && !upstream.behind)) return null;
-  const commits = (count: number) => `${count} ${count === 1 ? 'commit' : 'commits'}`;
+  const ref = `${upstream.remote}/${upstream.branch}`;
   const parts = [
-    upstream.behind ? `${commits(upstream.behind)} behind ${upstream.remote}/${upstream.branch}` : null,
-    upstream.ahead ? `${commits(upstream.ahead)} ahead of ${upstream.remote}/${upstream.branch}` : null,
+    upstream.behind ? t('sync.behind', { commits: t('count.commit', { count: upstream.behind }), remote: ref }) : null,
+    upstream.ahead ? t('sync.ahead', { commits: t('count.commit', { count: upstream.ahead }), remote: ref }) : null,
   ].filter((part): part is string => part !== null);
   return (
     <span className="counts muted" role="group" title={parts.join(', ')} aria-label={parts.join(', ')} data-testid={testId}>

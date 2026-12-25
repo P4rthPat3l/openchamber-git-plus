@@ -1,5 +1,6 @@
 import { RiArrowDownSLine } from '@remixicon/react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useI18n } from './i18n.ts';
 import { Button, Checkbox } from './kit.tsx';
 
 /** A value the dialog asks for. A toggle's value is `true` or empty. */
@@ -22,6 +23,7 @@ export type Question = {
 
 /** The frame has no `confirm()` or form submission, so every question is drawn here. */
 export function Dialog(props: Question & { onCancel: () => void }) {
+  const { t } = useI18n();
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   const fields = props.fields ?? [];
@@ -90,14 +92,14 @@ export function Dialog(props: Question & { onCancel: () => void }) {
                 <RiArrowDownSLine aria-hidden />
               </span>
             ) : (
-              <input className="oc-sdk oc-sdk-input" type="text" placeholder={field.isOptional ? 'Optional' : undefined} {...shared} onKeyDown={(event) => event.key === 'Enter' && confirm()} />
+              <input className="oc-sdk oc-sdk-input" type="text" placeholder={field.isOptional ? t('common.optional') : undefined} {...shared} onKeyDown={(event) => event.key === 'Enter' && confirm()} />
             )}
           </label>
         );
       })}
       <div className="dialog-actions">
         {props.hideCancel ? null : (
-          <Button testId={`${props.testId}-cancel`} label="Cancel" variant="outline" size="sm" onClick={props.onCancel} />
+          <Button testId={`${props.testId}-cancel`} label={t('common.cancel')} variant="outline" size="sm" onClick={props.onCancel} />
         )}
         {props.other ? (
           <Button

@@ -1,8 +1,9 @@
 import { RiCloseLine, RiLoader4Line } from '@remixicon/react';
 import type { RunningJob } from './actions.ts';
 import type { Repo } from './changes/rows.ts';
-import { FINISH_LABELS, operationName, type Commands } from './commands.ts';
+import { operationKey, type Commands } from './commands.ts';
 import { inConflict } from './conflicts/labels.ts';
+import { t } from './i18n.ts';
 import { IconButton, TextButton } from './kit.tsx';
 import { JOB_LABELS } from './sync.ts';
 
@@ -19,39 +20,41 @@ export function Banners(props: {
   const { isMulti, isBusy, commands } = props;
   return props.repos.map((repo) => {
     const { root, operation, conflicted, head, defaultBranch } = repo.state;
-    const where = isMulti ? ` in ${repo.name}` : '';
+    const where = isMulti ? t('operation.inRepo', { name: repo.name }) : '';
     const suffix = isMulti ? `-${repo.name}` : '';
     if (operation) {
       const { kind, step, stopped, incoming, current, branch, canContinue } = operation;
       const at = stopped?.oid.slice(0, 7);
-      let title = `${operationName(kind)} in progress${where}`;
-      if (operation.isUnstarted) title = `Rebase in progress${where}`;
-      else if (operation.isCleanup) title = `Editing commits of ${branch}${where}${step?.of ? ` · ${step.at} of ${step.of}` : ''}`;
-      else if (kind === 'stash') title = `Stash applied with conflicts${where}`;
-      else if (kind === 'merge') title = `Merging ${incoming}${where}`;
-      else if (kind === 'rebase') title = `Rebasing ${branch ? `${branch} ` : ''}onto ${current}${where}${step?.of ? ` · ${step.at} of ${step.of}` : ''}`;
-      else if (at) title = `${kind === 'revert' ? 'Reverting' : 'Cherry-picking'} ${at}${where}`;
+      const stepText = step?.of ? t('banner.cleanupStep', { at: step.at, of: step.of }) : '';
+      let title = t('banner.operationInProgress', { operation: t(operationKey(kind)), where });
+      if (operation.isUnstarted) title = t('banner.rebaseUnstarted', { where });
+      else if (operation.isCleanup) title = t('banner.cleanupTitle', { branch, where }) + stepText;
+      else if (kind === 'stash') title = t('banner.stashConflicts', { where });
+      else if (kind === 'merge') title = t('banner.merging', { incoming, where });
+      else if (kind === 'rebase') title = (branch ? t('banner.rebasing', { branch, current, where }) : t('banner.rebasingDetached', { current, where })) + stepText;
+      else if (at) title = t(kind === 'revert' ? 'banner.reverting' : 'banner.cherryPicking', { oid: at, where });
 
       const isReady = conflicted.length === 0 && canContinue;
       let hint: string | undefined;
       if (conflicted.length > 0) {
-        hint = `${kind === 'rebase' && stopped ? `Stopped at ${at} ${stopped.subject}. ` : ''}${inConflict(conflicted.length)}.`;
-        if (kind === 'stash') hint += ' The stash stays in the list until you delete it.';
-        else if (props.isAboveList && !(kind === 'rebase' && stopped)) hint = undefined;
+        if (kind === 'rebase' && stopped) hint = t('banner.stoppedAt', { oid: at, subject: stopped.subject });
+        if (kind === 'stash') hint = `${hint ?? ''}${t('banner.hint.conflictsStash', { conflicts: inConflict(conflicted.length) })}`;
+        else hint = `${hint ?? ''}${t('banner.hint.conflicts', { conflicts: inConflict(conflicted.length) })}`;
+        if (props.isAboveList && !(kind === 'rebase' && stopped)) hint = undefined;
       } else if (operation.isUnstarted) {
-        hint = 'Git was stopped before the rebase began. Abort clears it.';
+        hint = t('banner.hint.unstarted');
       } else if (operation.isRescheduled) {
-        hint = 'A step could not run. Fix what stopped it, then continue, or abort.';
+        hint = t('banner.hint.rescheduled');
       } else if (operation.isCleanup && !canContinue) {
-        hint = 'Git was stopped in the middle of the edit. Abort puts everything back.';
+        hint = t('banner.hint.cleanupStopped');
       } else if (kind === 'am') {
-        hint = 'A patch series is being applied. Finish it in a terminal.';
+        hint = t('banner.hint.am');
       } else if (!canContinue) {
-        hint = 'Nothing is left of this commit. Skip it to go on.';
+        hint = t('banner.hint.nothingLeft');
       } else if (kind === 'merge') {
-        hint = 'Nothing is in conflict. Commit to finish the merge.';
+        hint = t('banner.hint.mergeReady');
       } else {
-        hint = 'Nothing is in conflict. Continue when you are ready.';
+        hint = t('banner.hint.ready');
       }
       return (
         <div key={root} className={isReady && !operation.isRescheduled ? 'banner banner-ready' : 'banner'} data-testid={`operation-banner${suffix}`} role="status">
@@ -66,22 +69,22 @@ export function Banners(props: {
             {/* With one repository the commit box does this, where the message can be changed. */}
             {isMulti && isReady ? (
               <TextButton testId={`operation-continue-button${suffix}`} isPrimary disabled={isBusy} onClick={() => commands.operate(repo, 'continue')}>
-                {FINISH_LABELS[kind]}
+                {t(`banner.continue.${kind}`)}
               </TextButton>
             ) : null}
             {operation.canAbort ? (
               <TextButton testId={`operation-abort-button${suffix}`} disabled={isBusy} onClick={() => commands.operate(repo, 'abort')}>
-                Abort
+                {t('banner.abort')}
               </TextButton>
             ) : null}
             {operation.canSkip ? (
               <TextButton testId={`operation-skip-button${suffix}`} disabled={isBusy} onClick={() => commands.operate(repo, 'skip')}>
-                Skip
+                {t('banner.skip')}
               </TextButton>
             ) : null}
             {kind === 'stash' ? (
               <TextButton testId={`operation-stashes-button${suffix}`} onClick={() => props.onStashes(root)}>
-                Open Stashes
+                {t('banner.openStashes')}
               </TextButton>
             ) : null}
           </div>
@@ -94,29 +97,31 @@ export function Banners(props: {
       return (
         <div key={root} className={from ? 'banner banner-ready' : 'banner'} data-testid={`edited-banner${suffix}`} role="status">
           <p className="banner-title">
-            {unfinished ? 'Undo did not finish' : from ? 'Commits edited' : 'Changes are in Stashes'}
+            {unfinished ? t('banner.cleanup.undoUnfinished') : from ? t('banner.cleanup.edited') : t('banner.cleanup.inStashes')}
             {where}
           </p>
           {from ? (
             <p>
-              {unfinished ? `HEAD is detached. Undo checks out ${unfinished} again, at ${from.slice(0, 7)}.` : `Undo puts the branch back at ${from.slice(0, 7)}.`}
+              {unfinished
+                ? t('banner.cleanup.headDetached', { oid: unfinished, from: from.slice(0, 7) })
+                : t('banner.cleanup.undoBack', { oid: from.slice(0, 7) })}
             </p>
           ) : null}
-          {stash === 'unstaged' ? <p>Your changes are back, but not what was staged. The staged version is kept in Stashes.</p> : null}
-          {stash === 'kept' ? <p>Your uncommitted changes are in Stashes, named Before editing commits.</p> : null}
+          {stash === 'unstaged' ? <p>{t('banner.cleanup.unstaged')}</p> : null}
+          {stash === 'kept' ? <p>{t('banner.cleanup.kept')}</p> : null}
           <div className="banner-actions">
             {from ? (
               <TextButton testId={`edited-undo-button${suffix}`} disabled={isBusy} onClick={() => commands.undoEdit(repo)}>
-                Undo
+                {t('common.undo')}
               </TextButton>
             ) : null}
             {stash ? (
               <TextButton testId={`edited-stashes-button${suffix}`} onClick={() => props.onStashes(root)}>
-                Open Stashes
+                {t('banner.openStashes')}
               </TextButton>
             ) : null}
             <TextButton testId={`edited-close-button${suffix}`} disabled={isBusy} onClick={() => commands.closeEdit(repo)}>
-              Close
+              {t('common.close')}
             </TextButton>
           </div>
         </div>
@@ -125,17 +130,15 @@ export function Banners(props: {
     if (head.branch !== null) return null;
     return (
       <div key={root} className="banner" data-testid={`detached-banner${suffix}`} role="status">
-        <p className="banner-title">Not on a branch{where}</p>
-        <p>
-          You are at commit {head.oid?.slice(0, 7)}. Create a branch to keep what you commit here.
-        </p>
+        <p className="banner-title">{t('banner.detached.title', { where })}</p>
+        <p>{t('banner.detached.body', { oid: head.oid?.slice(0, 7) ?? '' })}</p>
         <div className="banner-actions">
           <TextButton testId={`detached-create-button${suffix}`} disabled={isBusy} onClick={() => commands.create(repo)}>
-            Create branch
+            {t('banner.detached.create')}
           </TextButton>
           {defaultBranch ? (
             <TextButton testId={`detached-checkout-button${suffix}`} disabled={isBusy} onClick={() => commands.switchTo(repo, defaultBranch)}>
-              Check out {defaultBranch}
+              {t('banner.detached.checkout', { branch: defaultBranch })}
             </TextButton>
           ) : null}
         </div>
@@ -155,9 +158,9 @@ export function JobBar({ job, onCancel }: { job: RunningJob; onCancel: (root: st
     <span className="job-bar" data-testid="job-bar" role="status">
       <RiLoader4Line className="spin" aria-hidden="true" />
       <span className="job-label" data-testid="job-spinner">
-        {JOB_LABELS[job.kind]}
+        {t(JOB_LABELS[job.kind])}
       </span>
-      <IconButton testId="job-cancel-button" label="Cancel" onClick={() => onCancel(job.root, job.id)}>
+      <IconButton testId="job-cancel-button" label={t('common.cancel')} onClick={() => onCancel(job.root, job.id)}>
         <RiCloseLine />
       </IconButton>
     </span>

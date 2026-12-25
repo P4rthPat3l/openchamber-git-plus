@@ -1,4 +1,6 @@
 import type { PromptAnswer } from '../../contract.ts';
+import { LOCALE_NAMES } from '../../i18n/locale.ts';
+import { getPanelLocale } from '../i18n.ts';
 import { post, type Host } from '../service.ts';
 import type { Repo } from './rows.ts';
 
@@ -10,7 +12,7 @@ const MAX_LIST = 8_000;
 // More files than this leave too little room for each.
 const MAX_READ = 40;
 
-const WRITE = `Write one high-quality Conventional Commit message for this staged diff.
+const writePrompt = () => `Write one high-quality Conventional Commit message for this staged diff. Write the summary and body in ${LOCALE_NAMES[getPanelLocale()]}.
 
 Rules:
 - Use the title format \`type(scope): imperative summary\`. Always include a scope, even if past commits do not.
@@ -40,7 +42,7 @@ export async function generateMessage(host: Host, repos: Repo[]): Promise<string
   const isWhole = files.reduce((total, { name, size }) => total + name.length + size, 0) <= MAX_DIFFS;
   const read = isWhole ? files : await chooseFiles(host, files, list);
   const prompt = `${isWhole ? '' : `All staged files:\n${list.slice(0, MAX_LIST)}\n\nDiffs of the most important ones:\n`}${shareRoom(read)}`;
-  const { text } = await host.generate({ prompt: prompt.slice(0, MAX_PROMPT), system: WRITE, maxOutputTokens: 500 });
+  const { text } = await host.generate({ prompt: prompt.slice(0, MAX_PROMPT), system: writePrompt(), maxOutputTokens: 500 });
   return text.trim();
 }
 

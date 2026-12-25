@@ -1,5 +1,6 @@
 import { moveListSelection, navigationKey } from '@openchamber/sdk/ui';
 import { Fragment, useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react';
+import { t } from './i18n.ts';
 
 export type MenuItem = { id: string; /** A line sets it and what follows apart. */ startsGroup?: boolean; label: string; /** Such as why the item is off. */ hint?: string; /** Set for a setting that the item turns on and off. */ isChecked?: boolean; /** The key that does the same, shown beside the label. */ shortcut?: string; testId: string; isDestructive?: boolean; isDisabled?: boolean; onPick: () => void };
 /** `origin` gets the focus back. */
@@ -26,7 +27,7 @@ export const historyMenu = (x: number, y: number, origin: HTMLElement, onPick: (
   x,
   y,
   origin,
-  items: [{ id: 'history', testId: 'context-menu-history-button', label: 'Show file history', onPick }],
+  items: [{ id: 'history', testId: 'context-menu-history-button', label: t('changes.showHistory'), onPick }],
 });
 
 /** The right-click menu of a row. It borrows the kit's popup classes, which only come with a menu button. */

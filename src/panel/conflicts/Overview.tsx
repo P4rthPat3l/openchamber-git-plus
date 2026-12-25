@@ -1,6 +1,7 @@
 import { RiAiGenerate2Line, RiGitMergeLine } from '@remixicon/react';
 import type { Repo } from '../changes/rows.ts';
 import { PathLabel, StatusLetter } from '../changes/labels.tsx';
+import { formatNumber, t } from '../i18n.ts';
 import { FileIcon } from '../icons/FileIcon.tsx';
 import { Button, TextButton } from '../kit.tsx';
 import { operationTitle, type Conflicts } from './commands.ts';
@@ -24,16 +25,17 @@ export function ConflictOverview(props: { repos: Repo[]; isMulti: boolean; isBus
                 <RiGitMergeLine />
                 <span>
                   {operationTitle(operation)}
-                  {isMulti ? ` in ${repo.name}` : ''}
+                  {isMulti ? t('operation.inRepo', { name: repo.name }) : ''}
                 </span>
                 <TextButton testId={`conflict-overview-ask-button${suffix}`} onClick={() => conflicts.askToResolve(repo)}>
-                  <RiAiGenerate2Line /> Ask agent to resolve
+                  <RiAiGenerate2Line /> {t('conflicts.askAgent')}
                 </TextButton>
               </div>
-              <h3>{count === 1 ? '1 file needs your decision' : `${count.toLocaleString('en-US')} files need your decision`}</h3>
+              <h3>{t('conflicts.needDecision', { count })}</h3>
               <p className="muted">
-                Current is {operation.current}. Incoming is {operation.incoming}. {operation.kind === 'stash' ? '' : 'Every other file merged cleanly and is already staged.'}
-                {resolved > 0 ? ` ${resolved.toLocaleString('en-US')} of ${operation.total.toLocaleString('en-US')} resolved so far.` : ''}
+                {t('conflicts.currentIncoming', { current: operation.current, incoming: operation.incoming })}
+                {operation.kind === 'stash' ? '' : ` ${t('conflicts.othersMerged')}`}
+                {resolved > 0 ? ` ${t('conflicts.resolvedSoFar', { resolved: formatNumber(resolved), total: formatNumber(operation.total) })}` : ''}
               </p>
               <ul className="conflict-list">
                 {conflicted.map((entry) => {
@@ -62,14 +64,14 @@ export function ConflictOverview(props: { repos: Repo[]; isMulti: boolean; isBus
                               />
                             ))
                           : null}
-                        <Button testId={`conflict-overview-view-button-${record}`} label="Open" variant="outline" size="sm" onClick={() => onOpen(root, path)} />
+                        <Button testId={`conflict-overview-view-button-${record}`} label={t('conflicts.open')} variant="outline" size="sm" onClick={() => onOpen(root, path)} />
                       </span>
                     </li>
                   );
                 })}
               </ul>
               <p className="muted">
-                Accepting a side stages the file and keeps what merged cleanly. A file that both sides added, or a binary one, takes one whole version.
+                {t('conflicts.acceptNote')}
               </p>
             </section>
           );

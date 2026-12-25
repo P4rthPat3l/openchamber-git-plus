@@ -3,6 +3,7 @@ import { fileCountLabel, type Actions } from '../actions.ts';
 import type { Repo } from '../changes/rows.ts';
 import { blockedBy, type Commands } from '../commands.ts';
 import { fileList, output } from '../details.tsx';
+import { t, type PanelKey } from '../i18n.ts';
 import { post, toFailure, type Host } from '../service.ts';
 
 type CommitItem = { id: string; startsGroup?: boolean; label: string; hint?: string; isDisabled: boolean; isDestructive?: boolean; onPick: () => void };
@@ -10,16 +11,16 @@ export type CommitItems = (repo: Repo, commit: LogCommit) => CommitItem[];
 
 type Mode = Extract<ResetRequest, { action: 'reset' }>['mode'];
 // Named by where the changes end up, with Git's word for it below.
-const MODES: { value: Mode; label: string; note: string }[] = [
-  { value: 'mixed', label: 'Move them to Changes', note: 'Mixed reset' },
-  { value: 'soft', label: 'Move them to Staged changes', note: 'Soft reset' },
-  { value: 'hard', label: 'Discard them', note: 'Hard reset. Uncommitted work is lost too.' },
+const MODES: { value: Mode; label: PanelKey; note: PanelKey }[] = [
+  { value: 'mixed', label: 'history.mode.mixed', note: 'history.mode.mixedNote' },
+  { value: 'soft', label: 'history.mode.soft', note: 'history.mode.softNote' },
+  { value: 'hard', label: 'history.mode.hard', note: 'history.mode.hardNote' },
 ];
 // With no commit to move, only uncommitted changes are left to decide about.
 const MODES_AT_HEAD: typeof MODES = [
-  { value: 'mixed', label: 'Unstage them', note: 'Mixed reset' },
-  { value: 'soft', label: 'Leave them as they are', note: 'Soft reset' },
-  { value: 'hard', label: 'Discard them', note: 'Hard reset' },
+  { value: 'mixed', label: 'history.mode.unstage', note: 'history.mode.mixedNote' },
+  { value: 'soft', label: 'history.mode.leave', note: 'history.mode.softNote' },
+  { value: 'hard', label: 'history.mode.hard', note: 'history.mode.hardNote' },
 ];
 
 /** What can be done with one commit of the history. */
@@ -39,7 +40,7 @@ export function commitItems(options: {
       const { message } = await post<CommitDetails>(host, '/commit/read', { repo: repo.state.root, oid, skip: 0 });
       await actions.copy(message);
     } catch (error) {
-      await actions.report('read the message', toFailure(error));
+      await actions.report(t('history.action.readMessage'), toFailure(error));
     }
   };
 
@@ -52,10 +53,10 @@ export function commitItems(options: {
       if (state.kind === 'repo' && state.operation) return;
       actions.ask({
         testId: 'pick-error-dialog',
-        title: `Could not ${action} ${oid.slice(0, 7)}`,
+        title: t('history.pickError', { action: t(action === 'cherry-pick' ? 'operation.cherry-pick' : 'operation.revert'), oid: oid.slice(0, 7) }),
         body: job.error.message,
         details: output(job.error.output),
-        confirmLabel: 'Close',
+        confirmLabel: t('common.close'),
         onConfirm: () => {},
       });
     });
@@ -67,7 +68,7 @@ export function commitItems(options: {
     try {
       preview = await post<ResetPreview>(host, '/reset/preview', { repo: repo.state.root, oid });
     } catch (error) {
-      return void actions.report('check what a reset changes', toFailure(error));
+      return void actions.report(t('history.action.checkReset'), toFailure(error));
     }
     const { commits, isPushed, files, total, loss } = preview;
     const send = (mode: Mode, stash?: boolean) =>
@@ -76,25 +77,25 @@ export function commitItems(options: {
     const askHard = () =>
       actions.ask({
         testId: 'reset-hard-dialog',
-        title: `Discard uncommitted work in ${fileCountLabel(total)}?`,
-        body: `The hard reset also destroys what is not committed in these files.${actions.warning}`,
-        details: fileList(total > files.length ? [...files, `and ${fileCountLabel(total - files.length)} more`] : files),
-        fields: [{ id: 'stash', label: 'Stash uncommitted changes first', value: 'true', isToggle: true }],
-        confirmLabel: 'Reset hard',
+        title: t('history.resetHard.title', { files: fileCountLabel(total) }),
+        body: t('history.resetHard.body', { warning: actions.warning }),
+        details: fileList(total > files.length ? [...files, t('history.andMore', { files: fileCountLabel(total - files.length) })] : files),
+        fields: [{ id: 'stash', label: t('history.resetHard.stash'), value: 'true', isToggle: true }],
+        confirmLabel: t('history.resetHard.confirm'),
         isDestructive: true,
         onConfirm: ({ stash }) => send('hard', stash === 'true'),
       });
 
     const leaving = commits
-      ? `${commits.toLocaleString('en-US')} ${commits === 1 ? 'commit leaves' : 'commits leave'} this branch. “${subject}” becomes the newest one.${isPushed ? ' Some of them are on a remote, so you will need to force push.' : ''}`
-      : 'No commit leaves this branch. Only uncommitted changes are affected.';
-    const changes = commits === 0 ? 'Uncommitted changes' : `Changes from ${commits === 1 ? 'that commit' : 'those commits'}`;
+      ? t(commits === 1 ? 'history.leaving.one' : 'history.leaving.many', { count: commits, subject, pushed: isPushed ? t('history.leaving.pushed') : '' })
+      : t('history.leaving.none');
+    const changes = commits === 0 ? t('history.changes.uncommitted') : t(commits === 1 ? 'history.changes.one' : 'history.changes.many');
     actions.ask({
       testId: 'reset-dialog',
-      title: `Reset ${branch} to ${short}?`,
+      title: t('history.reset.title', { branch, oid: short }),
       body: `${leaving}${actions.warning}`,
-      fields: [{ id: 'mode', label: changes, value: 'mixed', choices: commits ? MODES : MODES_AT_HEAD }],
-      confirmLabel: 'Reset branch',
+      fields: [{ id: 'mode', label: changes, value: 'mixed', choices: (commits ? MODES : MODES_AT_HEAD).map((m) => ({ value: m.value, label: t(m.label), note: t(m.note) })) }],
+      confirmLabel: t('history.reset.confirm'),
       isDestructive: true,
       onConfirm: ({ mode }) => {
         if (mode !== 'hard') return send(mode === 'soft' ? 'soft' : 'mixed');
@@ -113,40 +114,40 @@ export function commitItems(options: {
     const ask = (testId: string, title: string, body: string, confirmLabel: string, onConfirm: () => void) =>
       actions.ask({ testId, title, body: `${body}${actions.warning}`, confirmLabel, onConfirm });
     // Why this commit cannot be edited, as far as the list can tell.
-    const fixed = isPushed ? 'Pushed' : commit.parents.length > 1 ? 'Merge' : head.branch === null ? 'No branch' : undefined;
+    const fixed = isPushed ? t('history.fixed.pushed') : commit.parents.length > 1 ? t('history.fixed.merge') : head.branch === null ? t('history.fixed.noBranch') : undefined;
     return [
-      { id: 'copy-hash', label: 'Copy commit hash', isDisabled: false, onPick: () => void actions.copy(oid) },
-      { id: 'copy-message', label: 'Copy message', isDisabled: false, onPick: () => void copyMessage(repo, commit) },
-      { id: 'branch', startsGroup: true, label: 'New branch from here…', isDisabled: isBlocked, onPick: () => commands.create(repo, oid, short) },
+      { id: 'copy-hash', label: t('history.menu.copyHash'), isDisabled: false, onPick: () => void actions.copy(oid) },
+      { id: 'copy-message', label: t('history.menu.copyMessage'), isDisabled: false, onPick: () => void copyMessage(repo, commit) },
+      { id: 'branch', startsGroup: true, label: t('history.menu.newBranch'), isDisabled: isBlocked, onPick: () => commands.create(repo, oid, short) },
       {
         id: 'checkout',
-        label: 'Check out this commit',
+        label: t('history.menu.checkout'),
         isDisabled: isBlocked || (isHead && head.branch === null),
         onPick: () =>
           actions.ask({
             testId: 'checkout-dialog',
-            title: `Check out ${short}?`,
-            body: 'HEAD will be detached. Create a branch if you plan to commit here.',
-            confirmLabel: 'Check out',
+            title: t('history.checkout.title', { oid: short }),
+            body: t('history.checkout.body'),
+            confirmLabel: t('history.checkout.confirm'),
             onConfirm: () => commands.checkout(repo, oid),
-            other: { label: 'New branch', onPick: () => commands.create(repo, oid, short) },
+            other: { label: t('history.checkout.newBranch'), onPick: () => commands.create(repo, oid, short) },
           }),
       },
       {
         id: 'cherry-pick',
-        label: 'Cherry-pick',
+        label: t('operation.cherry-pick'),
         isDisabled: isBlocked || isHead,
         onPick: () =>
-          ask('cherry-pick-dialog', `Cherry-pick ${short}?`, `Copies “${subject}” onto ${head.branch ?? 'the detached HEAD'}.`, 'Cherry-pick', () =>
+          ask('cherry-pick-dialog', t('history.cherryPick.title', { oid: short }), t('history.cherryPick.body', { subject, branch: head.branch ?? t('history.detachedHead') }), t('operation.cherry-pick'), () =>
             pick(repo, commit, 'cherry-pick'),
           ),
       },
       {
         id: 'revert',
-        label: 'Revert commit',
+        label: t('history.menu.revert'),
         isDisabled: isBlocked,
         onPick: () =>
-          ask('revert-dialog', `Revert ${short}?`, `Adds a new commit that undoes “${subject}”. History is not rewritten.`, 'Revert', () =>
+          ask('revert-dialog', t('history.revert.title', { oid: short }), t('history.revert.body', { subject }), t('operation.revert'), () =>
             pick(repo, commit, 'revert'),
           ),
       },
@@ -155,17 +156,17 @@ export function commitItems(options: {
             {
               id: 'undo',
               startsGroup: true,
-              label: 'Undo last commit',
+              label: t('history.menu.undoLast'),
               isDisabled: isBlocked || isPushed || commit.parents.length > 1 || head.branch === null,
               onPick: () =>
-                ask('undo-commit-dialog', 'Undo last commit?', `${short} is removed and its changes return to Staged changes.`, 'Undo commit', () =>
+                ask('undo-commit-dialog', t('history.undo.title'), t('history.undo.body', { oid: short }), t('history.undo.confirm'), () =>
                   void actions.write('undo the commit', () => post(host, '/reset', { ...seen(repo), action: 'undo' })),
                 ),
             },
           ]
         : []),
-      { id: 'edit', startsGroup: !isHead, label: 'Edit commits from here…', hint: fixed, isDisabled: isBlocked || fixed !== undefined, onPick: () => options.edit(repo.state.root, oid) },
-      { id: 'reset', label: 'Reset branch to here…', isDisabled: isBlocked, isDestructive: true, onPick: () => void reset(repo, commit) },
+      { id: 'edit', startsGroup: !isHead, label: t('history.menu.edit'), hint: fixed, isDisabled: isBlocked || fixed !== undefined, onPick: () => options.edit(repo.state.root, oid) },
+      { id: 'reset', label: t('history.menu.reset'), isDisabled: isBlocked, isDestructive: true, onPick: () => void reset(repo, commit) },
     ];
   };
 }
