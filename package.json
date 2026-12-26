@@ -1,6 +1,6 @@
 {
   "name": "openchamber-git-plus",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A VS Code style Git client for OpenChamber.",
   "type": "module",
   "license": "MIT",

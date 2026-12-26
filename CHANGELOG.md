@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - Changes stand on top and Staged changes below, each with its own scroll. Drag the divider to size them.
 - `+` and `−` always show on headings. With several files selected, the heading has one button that stages or unstages them.
