@@ -4,12 +4,12 @@ import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as z from 'zod';
 import type { CleanupPreview, CleanupPreviewRequest, CleanupRequest, CleanupUndoRequest, Job, RepoState } from '../contract.ts';
-import { git, gitFolder, gitToEnd, nulItems, runGit, ServiceError, sha1 } from './git.ts';
+import { git, gitFolder, gitToEnd, mergeBase, nulItems, runGit, ServiceError, sha1 } from './git.ts';
 import { readUnpushed } from './history.ts';
 import { isSettledByRerere, latestJob, startJob, type Outcome, type Run } from './jobs.ts';
 import { refuseOverwrite, refuseUntracked, requireHead } from './reset.ts';
 import { bringBack, isUnstartedRebase, quitUnstartedRebase, readStashes, stashedBy } from './stash.ts';
-import { readStatus, type Status } from './state.ts';
+import { defaultBase, readStatus, type Status } from './state.ts';
 import { dataFolder } from './undo.ts';
 
 const MAX_COMMITS = 100;
@@ -109,13 +109,10 @@ async function readLine(root: string, count: number): Promise<{ oid: string; par
   });
 }
 
-/** Refuses commits that cannot be rewritten without losing something: merges, and ones a remote has. */
-async function requireEditable(root: string, range: { oid: string; parents: string[] }[]): Promise<void> {
+/** Refuses a range with a merge commit. */
+function requireLinear(range: { oid: string; parents: string[] }[], message = (oid: string) => `${short(oid)} is a merge. Commits can be edited only above it`): void {
   const merge = range.find(({ parents }) => parents.length > 1);
-  if (merge) throw new ServiceError('UNSUPPORTED', `${short(merge.oid)} is a merge. Commits can be edited only above it`);
-  const unpushed = await readUnpushed(root, range.slice(0, 1).map(({ oid }) => oid));
-  const pushed = unpushed === 'all' ? undefined : range.find(({ oid }) => !unpushed.has(oid));
-  if (pushed) throw new ServiceError('UNSUPPORTED', `${short(pushed.oid)} is already on a remote. Editing it would need a force push`);
+  if (merge) throw new ServiceError('UNSUPPORTED', message(merge.oid));
 }
 
 type Commit = { headers: Buffer; message: string; encoding: string | undefined; parents: string[] };
@@ -166,28 +163,23 @@ async function writeCommit(root: string, { headers, encoding }: Commit, message:
   return text(root, ['hash-object', '-t', 'commit', '-w', '--stdin'], object);
 }
 
-/** The commits from HEAD down to `oid`, for the editor. */
-export async function previewCleanup(root: string, { oid }: CleanupPreviewRequest): Promise<CleanupPreview> {
-  const { branch } = await readStatus(root);
-  if (branch === null) throw new ServiceError('UNSUPPORTED', 'HEAD is detached. Check out a branch first');
-  const line = await readLine(root, MAX_COMMITS);
-  const end = line.findIndex((commit) => commit.oid === oid);
-  if (end < 0) throw new ServiceError('UNSUPPORTED', `${short(oid)} is not among the last ${MAX_COMMITS} commits of ${branch}`);
-  const range = line.slice(0, end + 1);
-  await requireEditable(root, range);
-
+/** The range's commits, kept refs, signing state and how many a remote already holds. */
+async function previewRange(root: string, branch: string, range: { oid: string; parents: string[] }[]): Promise<CleanupPreview> {
+  const oldest = range.at(-1)?.oid ?? '';
+  const newest = range[0]?.oid ?? '';
   const fields = ['%H', '%aN', '%ct', '%B'].join('%n');
-  const [log, keepers, raw, signing] = await Promise.all([
+  const [log, keepers, raw, signing, unpushed] = await Promise.all([
     git(root, ['log', '-z', '--no-walk=unsorted', '--no-show-signature', '--encoding=UTF-8', `--format=${fields}`, '--stdin'], range.map((commit) => commit.oid).join('\n')),
     // Branches and tags that hold one of these keep the commits as they are.
-    text(root, ['for-each-ref', `--contains=${oid}`, '--format=%(refname)', 'refs/heads', 'refs/tags']),
+    text(root, ['for-each-ref', `--contains=${oldest}`, '--format=%(refname)', 'refs/heads', 'refs/tags']),
     // The commits as stored, to see which are signed without checking a signature.
     git(root, ['rev-list', '--header', '--no-walk', '--stdin'], range.map((commit) => commit.oid).join('\n')),
     runGit(root, ['config', '--type=bool', 'commit.gpgSign']),
+    readUnpushed(root, [newest]),
   ]);
   return {
     branch,
-    head: range[0]?.oid ?? oid,
+    head: newest,
     commits: nulItems(log).map((entry) => {
       const [id = '', author = '', time = '', ...message] = entry.split('\n');
       return { oid: id, author, time: Number(time), message: message.join('\n').trim() };
@@ -198,7 +190,43 @@ export async function previewCleanup(root: string, { oid }: CleanupPreviewReques
       .slice(0, MAX_KEEPERS)
       .map((ref) => ref.replace(/^refs\/(heads|tags)\//, '')),
     hasSigning: signing.stdout.toString('utf8').trim() === 'true' || /^gpgsig/m.test(raw.toString('latin1')),
+    pushed: unpushed === 'all' ? 0 : range.filter(({ oid }) => !unpushed.has(oid)).length,
   };
+}
+
+/** The commits from HEAD down to `oid`, for the editor. */
+export async function previewCleanup(root: string, request: CleanupPreviewRequest): Promise<CleanupPreview> {
+  if ('oid' in request) {
+    const { oid } = request;
+    const { branch } = await readStatus(root);
+    if (branch === null) throw new ServiceError('UNSUPPORTED', 'HEAD is detached. Check out a branch first');
+    const line = await readLine(root, MAX_COMMITS);
+    const end = line.findIndex((commit) => commit.oid === oid);
+    if (end < 0) throw new ServiceError('UNSUPPORTED', `${short(oid)} is not among the last ${MAX_COMMITS} commits of ${branch}`);
+    const range = line.slice(0, end + 1);
+    requireLinear(range);
+    return previewRange(root, branch, range);
+  }
+
+  const { branch, oid: head } = await readStatus(root);
+  if (branch === null) throw new ServiceError('UNSUPPORTED', 'HEAD is detached. Check out a branch first');
+  if (head === null) throw new ServiceError('UNSUPPORTED', 'there are no commits yet to squash');
+  const baseRef = request.base ?? (await defaultBase(root, branch));
+  if (!baseRef) throw new ServiceError('UNSUPPORTED', `${branch} has no base branch to squash against`);
+  const baseName = baseRef.replace(/^refs\/(heads|remotes)\//, '');
+  const from = await mergeBase(root, baseRef, head);
+  if (from === null) throw new ServiceError('UNSUPPORTED', `${branch} and ${baseName} share no history. Nothing to squash`);
+  const count = Number((await git(root, ['rev-list', '--count', `${from}..${head}`])).toString('utf8').trim());
+  if (count < 2) throw new ServiceError('UNSUPPORTED', `${branch} has ${count === 0 ? 'no commits' : 'only one commit'} since ${baseName}. Nothing to squash`);
+  if (count > MAX_COMMITS) {
+    throw new ServiceError('UNSUPPORTED', `${branch} has ${count} commits since ${baseName}. Git+ can squash at most ${MAX_COMMITS} at a time`);
+  }
+  const range = (await text(root, ['rev-list', '--parents', `${from}..${head}`])).split('\n').map((line) => {
+    const [oid = '', ...parents] = line.split(' ');
+    return { oid, parents };
+  });
+  requireLinear(range, (oid) => `${short(oid)} is a merge. Squash into one works only on a branch without merges`);
+  return { ...(await previewRange(root, branch, range)), base: baseRef, from };
 }
 
 /** The list Git works through, with the commits whose message changes written anew. */
@@ -210,13 +238,16 @@ async function planRebase(root: string, commits: CleanupRequest['commits'], orig
       const group = groups.at(-1);
       if (!group) throw new ServiceError('BAD_REQUEST', 'the oldest commit that stays has nothing to be squashed into');
       group.squashed.push(entry.oid);
-      // The message of the last one squashed in is that of the whole.
-      group.message = entry.message;
+      // A missing message keeps the group's message.
+      if (entry.message !== undefined) group.message = entry.message;
     } else {
       groups.push({ oid: entry.oid, message: entry.action === 'reword' ? entry.message : undefined, squashed: [] });
     }
   }
   if (groups.length === 0) throw new ServiceError('BAD_REQUEST', 'at least one commit has to stay. Reset the branch to drop them all');
+  if (groups.some(({ squashed, message }) => squashed.length > 0 && message === undefined)) {
+    throw new ServiceError('BAD_REQUEST', 'the squashed commit needs a message');
+  }
 
   const todo: string[] = [];
   const messages = [...originals.values()].map(({ message }) => message);
@@ -281,7 +312,7 @@ export function startCleanup(root: string, request: CleanupRequest): Promise<Job
     if (wanted.size !== commits.length || range.length !== commits.length || !range.every(({ oid }) => wanted.has(oid))) {
       throw new ServiceError('STALE', 'the commits changed since you looked. Nothing was changed');
     }
-    await requireEditable(root, range);
+    requireLinear(range);
     const originals = new Map<string, Commit>();
     for (const { oid, parents } of range) {
       const commit = await readCommitObject(root, oid);

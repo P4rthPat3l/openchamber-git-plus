@@ -514,3 +514,260 @@ test('a reset to the newest commit says that only uncommitted changes are affect
   await press(page, 'reset-dialog-confirm');
   await expect.poll(() => status(repo)).toBe(' M a.txt');
 });
+
+const since = async (page: Page) => {
+  await page.getByTestId('history-scope-select').getByRole('button').first().click();
+  await page.getByRole('option', { name: 'This branch since base' }).click();
+};
+const base = async (page: Page, name: string) => {
+  await page.getByTestId('history-base-select').getByRole('button').first().click();
+  await page.getByRole('option', { name, exact: true }).click();
+};
+
+test('lists commits since the base and shares that base with Compare', async ({ page }) => {
+  const repo = repository({ 'a.txt': 'a\n' });
+  setAuthor(repo);
+  commitFile(repo, 'before.txt', 'b\n', 'main before');
+  git(repo, 'switch', '-qc', 'feature');
+  commitFile(repo, 'one.txt', '1\n', 'one');
+  commitFile(repo, 'two.txt', '2\n', 'two');
+  git(repo, 'switch', '-q', 'main');
+  commitFile(repo, 'after.txt', 'a\n', 'main after');
+  git(repo, 'switch', '-q', 'feature');
+  git(repo, 'branch', 'side', head(repo, 'main~1'));
+  await open(page, repo);
+  await history(page);
+  await expect(page.locator('.commit-subject')).toHaveText(['two', 'one', 'main before', 'base']);
+  await since(page);
+  await expect(page.locator('.commit-subject')).toHaveText(['two', 'one']);
+  await expect(page.getByTestId('history-base-select')).toContainText('main');
+  await expect(page.getByTestId('history-end')).toHaveCount(0);
+  await expect(page.getByTestId('history-since-end')).toContainText('Oldest commit since main');
+  await base(page, 'side');
+  await expect(page.getByTestId('history-base-select')).toContainText('side');
+  await page.getByTestId('view-tab-branch').click();
+  await expect(page.getByTestId('compare-base-select')).toContainText('side');
+  await page.getByTestId('compare-base-select').getByRole('button').first().click();
+  await page.getByRole('option', { name: 'main', exact: true }).click();
+  await expect(page.getByTestId('compare-base-select')).toContainText('main');
+  await history(page);
+  await since(page);
+  await expect(page.getByTestId('history-base-select')).toContainText('main');
+  await expect(page.locator('.commit-subject')).toHaveText(['two', 'one']);
+});
+
+test('says no base, unrelated history, no commits since base, and a deleted base', async ({ page }) => {
+  const trunk = repository({ 'a.txt': 'a\n' });
+  setAuthor(trunk);
+  git(trunk, 'branch', '-m', 'trunk');
+  await open(page, trunk);
+  await history(page);
+  await since(page);
+  await expect(page.getByTestId('history-no-base')).toBeVisible();
+  await expect(page.getByTestId('history-base-select')).toBeVisible();
+
+  const apart = repository({ 'a.txt': 'a\n' });
+  setAuthor(apart);
+  git(apart, 'switch', '-q', '--orphan', 'island');
+  commitFile(apart, 'b.txt', 'b\n', 'island');
+  await open(page, apart);
+  await history(page);
+  await since(page);
+  await expect(page.getByTestId('history-unrelated')).toContainText('island and main share no history');
+
+  const level = repository({ 'a.txt': 'a\n' });
+  setAuthor(level);
+  git(level, 'switch', '-qc', 'feature');
+  await open(page, level);
+  await history(page);
+  await since(page);
+  await expect(page.getByTestId('history-since-empty')).toContainText('No commits since main');
+  await expect(page.getByTestId('history-squash-button')).toHaveCount(0);
+
+  const deleted = repository({ 'a.txt': 'a\n' });
+  setAuthor(deleted);
+  git(deleted, 'switch', '-qc', 'feature');
+  commitFile(deleted, 'b.txt', 'b\n', 'one');
+  git(deleted, 'branch', 'short-lived');
+  await open(page, deleted);
+  await history(page);
+  await since(page);
+  await base(page, 'short-lived');
+  await expect(page.getByTestId('history-base-select')).toContainText('short-lived');
+  git(deleted, 'branch', '-D', 'short-lived');
+  await expect(page.getByTestId('history-error')).toContainText('refs/heads/short-lived is not a commit', { timeout: 8000 });
+  await expect(page.getByTestId('history-base-select')).toBeVisible();
+  await base(page, 'main');
+  await expect(page.locator('.commit-subject')).toHaveText(['one']);
+});
+
+test('squashes all commits since the base with a joined editable message and Undo', async ({ page }) => {
+  const repo = repository({ 'a.txt': 'a\n' });
+  setAuthor(repo);
+  const fork = head(repo);
+  git(repo, 'switch', '-qc', 'feature');
+  commitFile(repo, 'one.txt', '1\n', 'one');
+  commitFile(repo, 'two.txt', '2\n', 'two');
+  commitFile(repo, 'three.txt', '3\n', 'three');
+  const three = head(repo);
+  git(repo, 'switch', '-q', 'main');
+  commitFile(repo, 'main.txt', 'm\n', 'main after');
+  git(repo, 'switch', '-q', 'feature');
+  await open(page, repo);
+  await history(page);
+  await since(page);
+  const button = page.getByTestId('history-squash-button');
+  await expect(button).toContainText('Squash all 3 commits into one…');
+  await page.getByTestId('history-search').locator('input').fill('two');
+  await expect(page.locator('.commit-subject')).toHaveText(['two']);
+  await expect(button).toContainText('Squash all 3 commits into one…');
+  await expect(page.getByTestId('history-since-end')).toHaveCount(0);
+  await page.getByTestId('history-search').locator('input').fill('');
+  await expect(page.locator('.commit-subject')).toHaveText(['three', 'two', 'one']);
+  await expect(page.getByTestId('history-since-end')).toContainText('Oldest commit since main');
+
+  await button.click();
+  const dialog = page.getByTestId('squash-dialog');
+  await expect(dialog).toContainText('Squash feature into one commit?');
+  await expect(dialog).toContainText('3 commits become 1.');
+  const included = dialog.getByTestId('dialog-commits');
+  await expect(included.locator('li')).toHaveCount(3);
+  await expect(included.locator('li').first()).toContainText('three');
+  await expect(included.locator('li').last()).toContainText('one');
+  const field = page.getByTestId('squash-dialog-field-message');
+  await expect(field).toHaveValue('one\n\ntwo\n\nthree');
+  await field.fill('All three\n\n# kept  ');
+  await press(page, 'squash-dialog-confirm');
+
+  await expect(page.getByTestId('edited-banner')).toBeVisible();
+  await expect(page.locator('.commit-subject')).toHaveText(['All three']);
+  await expect(page.getByTestId('history-squash-button')).toHaveCount(0);
+  expect(head(repo, 'HEAD~1')).toBe(fork);
+  expect(git(repo, 'show', '-s', '--format=%B', 'HEAD').trim()).toBe('All three\n\n# kept');
+
+  await page.getByTestId('edited-undo-button').click();
+  await expect(page.locator('.commit-subject')).toHaveText(['three', 'two', 'one']);
+  expect(head(repo)).toBe(three);
+});
+
+test('refuses a squash over a merge commit or over 100 commits', async ({ page }) => {
+  const merged = repository({ 'a.txt': 'a\n' });
+  setAuthor(merged);
+  git(merged, 'switch', '-qc', 'feature');
+  commitFile(merged, 'f.txt', 'f\n', 'feature');
+  git(merged, 'switch', '-q', 'main');
+  commitFile(merged, 'm.txt', 'm\n', 'main');
+  git(merged, 'switch', '-q', 'feature');
+  git(merged, 'merge', '-q', '--no-edit', 'main');
+  const merge = head(merged);
+  await open(page, merged);
+  await history(page);
+  await since(page);
+  await page.getByTestId('history-squash-button').click();
+  const error = page.getByTestId('squash-error-dialog');
+  await expect(error).toContainText('Cannot squash these commits');
+  await expect(error).toContainText(merge.slice(0, 7));
+  await press(page, 'squash-error-dialog-confirm');
+  expect(head(merged)).toBe(merge);
+
+  const many = repository({ 'a.txt': 'a\n' });
+  setAuthor(many);
+  git(many, 'switch', '-qc', 'feature');
+  const sameTree = git(many, 'rev-parse', 'HEAD^{tree}').trim();
+  let parent = head(many);
+  for (let index = 0; index < 101; index += 1) parent = git(many, 'commit-tree', sameTree, '-p', parent, '-m', `step ${index}`).trim();
+  git(many, 'update-ref', 'refs/heads/feature', parent);
+  await open(page, many);
+  await history(page);
+  await since(page);
+  const button = page.getByTestId('history-squash-button');
+  await expect(button).toContainText('Squash all 101 commits into one…');
+  await button.click();
+  const over = page.getByTestId('squash-error-dialog');
+  await expect(over).toContainText('101');
+  await expect(over).toContainText('100');
+  await press(page, 'squash-error-dialog-confirm');
+  expect(head(many)).toBe(parent);
+});
+
+test('one-click squash on a rebased branch offers force push for the old remote commits', async ({ page }) => {
+  const { repo, remote, pushFromOther } = withRemote();
+  git(repo, 'switch', '-qc', 'feature');
+  commitFile(repo, 'f1.txt', '1\n', 'f one');
+  commitFile(repo, 'f2.txt', '2\n', 'f two');
+  git(repo, 'push', '-q', '-u', 'origin', 'feature');
+  pushFromOther('main.txt', 'm\n');
+  git(repo, 'fetch', '-q', 'origin');
+  git(repo, 'rebase', '-q', 'origin/main');
+  await open(page, repo);
+  await history(page);
+  await since(page);
+  const button = page.getByTestId('history-squash-button');
+  await expect(button).toContainText('Squash all 2 commits into one…');
+  await button.click();
+  const dialog = page.getByTestId('squash-dialog');
+  await expect(dialog).toContainText('2 commits become 1.');
+  await expect(dialog).not.toContainText('already on a remote');
+  await expect(dialog.getByTestId('dialog-commits').locator('li')).toHaveCount(2);
+  await page.getByTestId('squash-dialog-field-message').fill('f1 and f2');
+  await press(page, 'squash-dialog-confirm');
+  await expect(page.getByTestId('edited-banner')).toBeVisible();
+  await page.getByTestId('edited-force-push-button').click();
+  const force = page.getByTestId('force-dialog');
+  await expect(force).toContainText('This removes 2 commits from origin/feature.');
+  await press(page, 'force-dialog-confirm');
+  await expect.poll(() => git(remote, 'rev-parse', 'refs/heads/feature').trim()).toBe(head(repo));
+  await expect(page.locator('.commit-subject')).toHaveText(['f1 and f2']);
+});
+
+for (const [width, height] of [[320, 700], [392, 700], [626, 700]] as const) {
+  test(`the since controls and squash dialog fit a ${width} by ${height} px frame`, async ({ page, viewport }) => {
+    test.skip((viewport?.width ?? 0) < 600, 'the size is set here, so one project is enough');
+    await page.setViewportSize({ width, height });
+    const repo = repository({ 'a.txt': 'a\n' });
+    setAuthor(repo);
+    git(repo, 'switch', '-qc', 'feature');
+    commitFile(repo, 'one.txt', '1\n', 'one');
+    commitFile(repo, 'two.txt', '2\n', 'two');
+    await open(page, repo);
+    if (height <= 300) await headerMenu(page, 'History');
+    else await history(page);
+    await since(page);
+    const button = page.getByTestId('history-squash-button');
+    await expect(button).toBeInViewport({ ratio: 1 });
+    await expect(page.getByTestId('history-base-select')).toBeInViewport({ ratio: 1 });
+    await button.click();
+    const dialog = page.getByTestId('squash-dialog');
+    await expect(dialog).toBeVisible();
+    const box = await dialog.boundingBox();
+    expect(box && box.x).toBeGreaterThanOrEqual(0);
+    expect(box && box.x + box.width).toBeLessThanOrEqual(width);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await page.getByTestId('squash-dialog-field-message').fill('a long message '.repeat(80));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await press(page, 'squash-dialog-cancel');
+  });
+}
+
+test('the squash dialog stays in reach in a low dock', async ({ page, viewport }) => {
+  test.skip((viewport?.width ?? 0) < 600, 'the size is set here, so one project is enough');
+  await page.setViewportSize({ width: 626, height: 700 });
+  const repo = repository({ 'a.txt': 'a\n' });
+  setAuthor(repo);
+  git(repo, 'switch', '-qc', 'feature');
+  commitFile(repo, 'one.txt', '1\n', 'one');
+  commitFile(repo, 'two.txt', '2\n', 'two');
+  await open(page, repo);
+  await history(page);
+  await since(page);
+  await page.getByTestId('history-squash-button').click();
+  const dialog = page.getByTestId('squash-dialog');
+  await expect(dialog).toBeVisible();
+  await page.setViewportSize({ width: 626, height: 160 });
+  const box = await dialog.boundingBox();
+  expect(box && box.y).toBeGreaterThanOrEqual(0);
+  expect(box && box.y + box.height).toBeLessThanOrEqual(160);
+  await page.getByTestId('squash-dialog-field-message').fill('a long message '.repeat(80));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(626);
+  await press(page, 'squash-dialog-cancel');
+});

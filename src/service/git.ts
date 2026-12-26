@@ -149,6 +149,13 @@ export async function isOutside(root: string, path: string): Promise<boolean> {
   return way.split(sep)[0] === '..' || isAbsolute(way);
 }
 
+export async function mergeBase(root: string, base: string, head: string): Promise<string | null> {
+  const { code, stdout, stderr } = await runGit(root, ['merge-base', await commitOf(root, base), await commitOf(root, head)]);
+  if (code === 0) return stdout.toString('utf8').trim();
+  if (code === 1) return null;
+  throw new ServiceError('GIT_FAILED', `could not find the merge base of ${base} and ${head}`, stderr);
+}
+
 export function sha1(content: Buffer): string {
   return createHash('sha1').update(content).digest('hex');
 }

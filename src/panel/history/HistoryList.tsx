@@ -1,4 +1,4 @@
-import { RiArrowUpLine, RiCloseLine, RiErrorWarningLine, RiGitCommitLine, RiSearchLine } from '@remixicon/react';
+import { RiArrowUpLine, RiCloseLine, RiErrorWarningLine, RiGitBranchLine, RiGitCommitLine, RiSearchLine } from '@remixicon/react';
 import { moveListSelection, navigationKey } from '@openchamber/sdk/ui';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
@@ -19,6 +19,7 @@ const TYPING_MS = 250;
 const DAY = 24 * 60 * 60;
 // The next page is asked for this many rows before the end.
 const AHEAD = 20;
+const shortName = (ref: string) => ref.replace(/^refs\/(heads|remotes)\//, '');
 
 type Row =
   | { kind: 'day'; key: string; label: string; /** The branch lines that pass it. */ through?: number[] }
@@ -29,6 +30,10 @@ export function HistoryList(props: {
   host: Host;
   repo: Repo;
   items: CommitItems;
+  /** The chosen base of the repository, shared with Compare. */
+  base: string | undefined;
+  onBase: (base: string) => void;
+  onSquash: () => void;
   picked: LogCommit | null;
   /** Nothing closes the commit when it has left the list. */
   onPick: (commit: LogCommit | null) => void;
@@ -63,11 +68,12 @@ export function HistoryList(props: {
   const wasKeptListed = useRef(false);
 
   const filter: LogFilter = {
-    scope: scope === 'head' || scope === 'all' ? scope : { ref: scope },
+    scope: scope === 'head' || scope === 'all' || scope === 'since' ? scope : { ref: scope },
     query: query || undefined,
     author: author || undefined,
     since,
     file: props.file,
+    ...(scope === 'since' ? { base: props.base } : {}),
   };
   const version = `${head.branch}:${head.oid}:${refs}`;
   const { log, failure, isLoading, reload, retry, readMore } = useLog(host, root, filter, version);
@@ -184,6 +190,11 @@ export function HistoryList(props: {
   else if (log) summary = t('history.summary.loaded', { count, total: log.total ?? count });
 
   const fileName = props.file && (log?.path ?? props.file.path);
+  const baseOptions = [
+    ...(branches?.local.map(({ name }) => ({ id: `refs/heads/${name}`, label: name })) ?? []),
+    ...(branches?.remote.map(({ name, remote }) => ({ id: `refs/remotes/${remote}/${name}`, label: `${remote}/${name}` })) ?? []),
+  ];
+  const fileShown = Boolean(fileName);
   return (
     <>
       <div className="history-filters">
@@ -204,6 +215,7 @@ export function HistoryList(props: {
             searchable
             options={[
               { id: 'head', label: t('history.scope.thisBranch') },
+              { id: 'since', label: t('history.scope.sinceBase') },
               { id: 'all', label: t('history.scope.allBranches') },
               ...(branches?.local.map(({ name }) => ({ id: `refs/heads/${name}`, label: name })) ?? []),
               ...(branches?.remote.map(({ name, remote }) => ({ id: `refs/remotes/${remote}/${name}`, label: `${remote}/${name}` })) ?? []),
@@ -211,6 +223,17 @@ export function HistoryList(props: {
             onChange={setScope}
           />
           )}
+          {scope === 'since' && !fileShown ? (
+            <span className="history-base">
+              <Select
+                testId="history-base-select"
+                value={props.base ?? log?.base ?? null}
+                searchable
+                options={baseOptions}
+                onChange={props.onBase}
+              />
+            </span>
+          ) : null}
           <Select
             testId="history-author-select"
             value={author}
@@ -233,6 +256,18 @@ export function HistoryList(props: {
             }}
           />
         </div>
+        {scope === 'since' && !fileShown && log?.branchTotal !== undefined && log.branchTotal >= 2 ? (
+          <div className="history-squash">
+            <Button
+              testId="history-squash-button"
+              label={t('squash.button', { count: log.branchTotal })}
+              variant="outline"
+              size="sm"
+              disabled={props.isBusy}
+              onClick={props.onSquash}
+            />
+          </div>
+        ) : null}
       </div>
       {isOutdated && !isLoading ? (
         <button type="button" className="history-newer" data-testid="history-newest-button" onClick={showNewest}>
@@ -302,19 +337,34 @@ export function HistoryList(props: {
           <div className="loading">
             <Spinner testId="history-spinner" label={log ? t('history.loadingOlder') : t('history.loading')} />
           </div>
+        ) : scope === 'since' && !fileShown && log.base === null ? (
+          <Empty testId="history-no-base" icon={<RiGitBranchLine />} title={t('history.noBase.title')} body={t('history.noBase.body')} />
+        ) : scope === 'since' && !fileShown && log.from === null ? (
+          <Empty
+            testId="history-unrelated"
+            icon={<RiGitBranchLine />}
+            title={t('history.unrelated.title')}
+            body={t('history.unrelated.body', { branch: head.branch ?? 'HEAD', base: shortName(log.base ?? '') })}
+          />
         ) : count === 0 && log.isFiltered ? (
           <Empty testId="history-no-match" icon={<RiSearchLine />} title={t('history.noMatch')}>
             <Button testId="history-clear-button" label={t('history.clearFilters')} variant="outline" size="sm" onClick={clear} />
           </Empty>
         ) : count === 0 && log.path !== undefined ? (
           <Empty testId="history-file-empty" icon={<RiGitCommitLine />} title={t('history.fileEmpty')} body={t('history.fileEmptyBody', { path: log.path })} />
+        ) : count === 0 && scope === 'since' && !fileShown && log.base !== undefined ? (
+          <Empty testId="history-since-empty" icon={<RiGitCommitLine />} title={t('history.sinceEmpty.title', { base: shortName(log.base ?? '') })} />
         ) : count === 0 ? (
           <Empty testId="history-empty" icon={<RiGitCommitLine />} title={t('history.empty')} />
         ) : log.isDone && log.isShallow ? (
           <Empty testId="history-shallow" icon={<RiErrorWarningLine />} title={t('history.shallow.title')} body={t('history.shallow.body')}>
             <Button testId="history-fetch-all-button" label={t('history.shallow.fetch')} variant="outline" size="sm" disabled={props.isBusy} onClick={() => void props.onFetchAll().then(reload)} />
           </Empty>
-        ) : log.isDone && !log.isFiltered && log.path === undefined ? (
+        ) : log.isDone && !log.isFiltered && log.path === undefined && scope === 'since' && !fileShown ? (
+          <p className="list-note history-end" data-testid="history-since-end">
+            {t('history.sinceEnd', { base: shortName(log.base ?? '') })}
+          </p>
+        ) : log.isDone && !log.isFiltered && log.path === undefined && scope !== 'since' ? (
           <p className="list-note history-end" data-testid="history-end">
             {t('history.firstCommit')}
           </p>

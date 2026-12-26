@@ -2627,6 +2627,42 @@ button.line-pick:focus-visible {
   flex: 1 1 auto;
 }
 
+.history-base {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.history-base > .kit {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#root .history-base .oc-sdk-select,
+#root .history-base .oc-sdk-trigger {
+  width: 100%;
+}
+
+#root .history-base .oc-sdk-trigger {
+  gap: calc(4rem / 14);
+  padding-inline: calc(8rem / 14);
+  max-width: calc(220rem / 14);
+}
+
+.history-squash {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(6rem / 14);
+  min-width: 0;
+}
+
+.history-squash > .kit {
+  max-width: 100%;
+}
+
 .history-selects .oc-sdk-select,
 #root .history-selects .oc-sdk-trigger {
   width: 100%;
@@ -3516,12 +3552,25 @@ pre.dialog-list {
 
 .dialog {
   width: min(calc(448rem / 14), calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
   padding: calc(20rem / 14);
+  overflow: auto;
   border: 1px solid var(--edge);
   border-radius: 12px;
   background: var(--oc-bg);
   box-shadow: var(--oc-sdk-float);
   color: var(--oc-fg);
+}
+
+#root .dialog-field textarea.oc-sdk-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 6lh;
+  max-height: min(20lh, 40vh);
+  resize: vertical;
+  field-sizing: content;
+  font-family: var(--oc-mono);
+  font-size: var(--text-meta);
 }
 
 .dialog::backdrop {

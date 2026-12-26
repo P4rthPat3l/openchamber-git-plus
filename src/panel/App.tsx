@@ -32,6 +32,7 @@ import { commitItems } from './history/commands.ts';
 import { EditCommits, hasEdits, type CommitEdit } from './history/EditCommits.tsx';
 import { CommitPane } from './history/CommitPane.tsx';
 import { HistoryList } from './history/HistoryList.tsx';
+import { squashBranch } from './history/squash.ts';
 import { BranchRow, FolderName, FolderSync } from './Header.tsx';
 import { FileIconSprite, ThemeMode } from './icons/FileIcon.tsx';
 import { normalizeLocale } from '../i18n/locale.ts';
@@ -772,6 +773,22 @@ export function App({ host }: { host: Host }) {
                 host={host}
                 repo={viewed}
                 items={items}
+                base={layout.bases[viewed.state.root]}
+                onBase={(base) => {
+                  setCommitPick(null);
+                  setComparePick(null);
+                  changeLayout({ bases: { ...layout.bases, [viewed.state.root]: base } });
+                }}
+                onSquash={() =>
+                  squashBranch({
+                    host,
+                    viewId,
+                    actions,
+                    repo: viewed,
+                    base: layout.bases[viewed.state.root],
+                    onStopped: (root) => showView(root, 'changes'),
+                  })
+                }
                 picked={commitPick}
                 onPick={(commit) =>
                   leaveEdit(() => {

@@ -4,7 +4,7 @@ import { useI18n } from './i18n.ts';
 import { Button, Checkbox } from './kit.tsx';
 
 /** A value the dialog asks for. A toggle's value is `true` or empty. */
-type Field = { id: string; label: string; value: string; options?: string[]; /** All in view, for a choice that matters. */ choices?: { value: string; label: string; note: string }[]; isToggle?: boolean; isOptional?: boolean };
+type Field = { id: string; label: string; value: string; options?: string[]; /** All in view, for a choice that matters. */ choices?: { value: string; label: string; note: string }[]; isToggle?: boolean; isOptional?: boolean; isMultiline?: boolean };
 
 export type Question = {
   testId: string;
@@ -91,6 +91,8 @@ export function Dialog(props: Question & { onCancel: () => void }) {
                 </select>
                 <RiArrowDownSLine aria-hidden />
               </span>
+            ) : field.isMultiline ? (
+              <textarea className="oc-sdk oc-sdk-input" rows={8} {...shared} />
             ) : (
               <input className="oc-sdk oc-sdk-input" type="text" placeholder={field.isOptional ? t('common.optional') : undefined} {...shared} onKeyDown={(event) => event.key === 'Enter' && confirm()} />
             )}

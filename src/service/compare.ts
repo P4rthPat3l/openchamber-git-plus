@@ -4,18 +4,16 @@ import { join, resolve } from 'node:path';
 import type { ChangedFile, CompareAnswer, CompareDiffRequest, CompareFile, CompareRequest, DiffAnswer, FileEntry } from '../contract.ts';
 import { FROM_INPUT, nulList } from './changes.ts';
 import { compare, deliverable, isUntracked, readChangedFiles, untrackedDiff } from './diff.ts';
-import { commitOf, git, runGit, ServiceError } from './git.ts';
-import { describeUnstaged, readRefs, readStatus } from './state.ts';
+import { git, mergeBase, runGit } from './git.ts';
+import { defaultBase, describeUnstaged, readStatus } from './state.ts';
 
 export async function readCompare(root: string, { base, filter, limit, open }: CompareRequest): Promise<CompareAnswer> {
   const status = await readStatus(root);
   if (!status.oid) return { kind: 'no-commits' };
   const ref = base ?? (await defaultBase(root, status.branch));
   if (!ref) return { kind: 'no-base' };
-  const { code, stdout, stderr } = await runGit(root, ['merge-base', await commitOf(root, ref), status.oid]);
-  if (code === 1) return { kind: 'unrelated', base: ref };
-  if (code !== 0) throw new ServiceError('GIT_FAILED', `could not compare with ${ref}`, stderr);
-  const from = stdout.toString('utf8').trim();
+  const from = await mergeBase(root, ref, status.oid);
+  if (from === null) return { kind: 'unrelated', base: ref };
 
   const untracked = status.unstaged.filter((entry) => entry.status === '?');
   const [commits, { tracked, added }] = await Promise.all([
@@ -42,19 +40,6 @@ export async function readCompare(root: string, { base, filter, limit, open }: C
     additions: sum(({ additions }) => additions),
     deletions: sum(({ deletions }) => deletions),
   };
-}
-
-/** The remote copy of the default branch, else the local one. On the default branch itself, its upstream. */
-async function defaultBase(root: string, branch: string | null): Promise<string | null> {
-  const { defaultBranch } = await readRefs(root, branch);
-  if (!defaultBranch) return null;
-  const remote = `refs/remotes/origin/${defaultBranch}`;
-  const candidates = branch === defaultBranch ? [`${branch}@{upstream}`] : [remote, `refs/heads/${defaultBranch}`];
-  for (const candidate of candidates) {
-    const { code, stdout } = await runGit(root, ['rev-parse', '--verify', '--quiet', '--symbolic-full-name', candidate]);
-    if (code === 0) return stdout.toString('utf8').trim();
-  }
-  return null;
 }
 
 /**

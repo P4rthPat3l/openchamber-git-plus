@@ -91,7 +91,7 @@ export function Banners(props: {
         </div>
       );
     }
-    const { cleanup } = repo.state;
+    const { cleanup, upstream } = repo.state;
     if (cleanup) {
       const { from, stash, unfinished } = cleanup;
       return (
@@ -113,6 +113,11 @@ export function Banners(props: {
             {from ? (
               <TextButton testId={`edited-undo-button${suffix}`} disabled={isBusy} onClick={() => commands.undoEdit(repo)}>
                 {t('common.undo')}
+              </TextButton>
+            ) : null}
+            {upstream && upstream.behind > 0 ? (
+              <TextButton testId={`edited-force-push-button${suffix}`} disabled={isBusy} onClick={() => commands.forcePush(repo)}>
+                {t('sync.forcePush')}
               </TextButton>
             ) : null}
             {stash ? (

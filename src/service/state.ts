@@ -360,7 +360,7 @@ async function readWorktrees(root: string): Promise<RepoState['worktrees']> {
   return worktrees;
 }
 
-export async function readRefs(root: string, branch: string | null) {
+async function readRefs(root: string, branch: string | null) {
   const current = branch === null ? null : `refs/heads/${branch}`;
   const output = await git(root, [
     'for-each-ref',
@@ -386,4 +386,17 @@ export async function readRefs(root: string, branch: string | null) {
   const defaultBranch =
     originHead || (refs.has('refs/heads/main') ? 'main' : refs.has('refs/heads/master') ? 'master' : null);
   return { upstream, defaultBranch };
+}
+
+/** The remote copy of the default branch, else the local one. On the default branch itself, its upstream. */
+export async function defaultBase(root: string, branch: string | null): Promise<string | null> {
+  const { defaultBranch } = await readRefs(root, branch);
+  if (!defaultBranch) return null;
+  const remote = `refs/remotes/origin/${defaultBranch}`;
+  const candidates = branch === defaultBranch ? [`${branch}@{upstream}`] : [remote, `refs/heads/${defaultBranch}`];
+  for (const candidate of candidates) {
+    const { code, stdout } = await runGit(root, ['rev-parse', '--verify', '--quiet', '--symbolic-full-name', candidate]);
+    if (code === 0) return stdout.toString('utf8').trim();
+  }
+  return null;
 }

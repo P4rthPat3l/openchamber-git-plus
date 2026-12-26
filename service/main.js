@@ -210,7 +210,7 @@ var NUMBER_FORMAT_RANGES = /* @__PURE__ */ (() => ({
   safeint: [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
   int32: [-2147483648, 2147483647],
   uint32: [0, 4294967295],
-  float32: [-340282346638528860000000000000000000000, 340282346638528860000000000000000000000],
+  float32: [-3.4028234663852886e38, 3.4028234663852886e38],
   float64: [-Number.MAX_VALUE, Number.MAX_VALUE]
 }))();
 var BIGINT_FORMAT_RANGES = {
@@ -460,6 +460,7 @@ function own(inst, key, value, enumerable = true) {
 function hide(inst, key, value) {
   return own(inst, key, value, false);
 }
+// @__NO_SIDE_EFFECTS__
 function derived(computes, table) {
   for (const key in computes) {
     const compute = computes[key];
@@ -581,6 +582,7 @@ function newError(Definition) {
   }
   return new Definition;
 }
+// @__NO_SIDE_EFFECTS__
 function $constructor(name, initializer, proto, params) {
   const zodProto = {};
   function Internals(def) {
@@ -3284,9 +3286,11 @@ function snapshotChecks(def) {
     def.checks = [...def.checks];
   return def;
 }
+// @__NO_SIDE_EFFECTS__
 function _string(Class, params) {
   return new Class(snapshotChecks({ type: "string", ...normalizeParams(params) }));
 }
+// @__NO_SIDE_EFFECTS__
 function _email(Class, params) {
   return new Class({
     type: "string",
@@ -3296,6 +3300,7 @@ function _email(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _guid(Class, params) {
   return new Class({
     type: "string",
@@ -3305,6 +3310,7 @@ function _guid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuid(Class, params) {
   return new Class({
     type: "string",
@@ -3314,6 +3320,7 @@ function _uuid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuidv4(Class, params) {
   return new Class({
     type: "string",
@@ -3324,6 +3331,7 @@ function _uuidv4(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuidv6(Class, params) {
   return new Class({
     type: "string",
@@ -3334,6 +3342,7 @@ function _uuidv6(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuidv7(Class, params) {
   return new Class({
     type: "string",
@@ -3344,6 +3353,7 @@ function _uuidv7(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _url(Class, params) {
   return new Class({
     type: "string",
@@ -3353,6 +3363,7 @@ function _url(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _emoji2(Class, params) {
   return new Class({
     type: "string",
@@ -3362,6 +3373,7 @@ function _emoji2(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _nanoid(Class, params) {
   return new Class({
     type: "string",
@@ -3371,6 +3383,7 @@ function _nanoid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cuid(Class, params) {
   return new Class({
     type: "string",
@@ -3380,6 +3393,7 @@ function _cuid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cuid2(Class, params) {
   return new Class({
     type: "string",
@@ -3389,6 +3403,7 @@ function _cuid2(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ulid(Class, params) {
   return new Class({
     type: "string",
@@ -3398,6 +3413,7 @@ function _ulid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _xid(Class, params) {
   return new Class({
     type: "string",
@@ -3407,6 +3423,7 @@ function _xid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ksuid(Class, params) {
   return new Class({
     type: "string",
@@ -3416,6 +3433,7 @@ function _ksuid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ipv4(Class, params) {
   return new Class({
     type: "string",
@@ -3425,6 +3443,7 @@ function _ipv4(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ipv6(Class, params) {
   return new Class({
     type: "string",
@@ -3434,6 +3453,7 @@ function _ipv6(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cidrv4(Class, params) {
   return new Class({
     type: "string",
@@ -3443,6 +3463,7 @@ function _cidrv4(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cidrv6(Class, params) {
   return new Class({
     type: "string",
@@ -3452,6 +3473,7 @@ function _cidrv6(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _base64(Class, params) {
   return new Class({
     type: "string",
@@ -3461,6 +3483,7 @@ function _base64(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _base64url(Class, params) {
   return new Class({
     type: "string",
@@ -3470,6 +3493,7 @@ function _base64url(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _e164(Class, params) {
   return new Class({
     type: "string",
@@ -3479,6 +3503,7 @@ function _e164(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _jwt(Class, params) {
   return new Class({
     type: "string",
@@ -3488,6 +3513,7 @@ function _jwt(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoDateTime(Class, params) {
   return new Class({
     type: "string",
@@ -3499,6 +3525,7 @@ function _isoDateTime(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoDate(Class, params) {
   return new Class({
     type: "string",
@@ -3507,6 +3534,7 @@ function _isoDate(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoTime(Class, params) {
   return new Class({
     type: "string",
@@ -3516,6 +3544,7 @@ function _isoTime(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoDuration(Class, params) {
   return new Class({
     type: "string",
@@ -3524,9 +3553,11 @@ function _isoDuration(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _number(Class, params) {
   return new Class(snapshotChecks({ type: "number", checks: [], ...normalizeParams(params) }));
 }
+// @__NO_SIDE_EFFECTS__
 function _int(Class, params) {
   return new Class({
     type: "number",
@@ -3536,23 +3567,27 @@ function _int(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _boolean(Class, params) {
   return new Class({
     type: "boolean",
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _unknown(Class) {
   return new Class({
     type: "unknown"
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _never(Class, params) {
   return new Class({
     type: "never",
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _lt(value, params) {
   return new $ZodCheckLessThan({
     check: "less_than",
@@ -3561,6 +3596,7 @@ function _lt(value, params) {
     inclusive: false
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _lte(value, params) {
   return new $ZodCheckLessThan({
     check: "less_than",
@@ -3569,6 +3605,7 @@ function _lte(value, params) {
     inclusive: true
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _gt(value, params) {
   return new $ZodCheckGreaterThan({
     check: "greater_than",
@@ -3577,6 +3614,7 @@ function _gt(value, params) {
     inclusive: false
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _gte(value, params) {
   return new $ZodCheckGreaterThan({
     check: "greater_than",
@@ -3585,6 +3623,7 @@ function _gte(value, params) {
     inclusive: true
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _multipleOf(value, params) {
   return new $ZodCheckMultipleOf({
     check: "multiple_of",
@@ -3592,6 +3631,7 @@ function _multipleOf(value, params) {
     value
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _maxLength(maximum, params) {
   const ch = new $ZodCheckMaxLength({
     check: "max_length",
@@ -3600,6 +3640,7 @@ function _maxLength(maximum, params) {
   });
   return ch;
 }
+// @__NO_SIDE_EFFECTS__
 function _minLength(minimum, params) {
   return new $ZodCheckMinLength({
     check: "min_length",
@@ -3607,6 +3648,7 @@ function _minLength(minimum, params) {
     minimum
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _length(length, params) {
   return new $ZodCheckLengthEquals({
     check: "length_equals",
@@ -3614,6 +3656,7 @@ function _length(length, params) {
     length
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _regex(pattern, params) {
   return new $ZodCheckRegex({
     check: "string_format",
@@ -3622,6 +3665,7 @@ function _regex(pattern, params) {
     pattern
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _lowercase(params) {
   return new $ZodCheckLowerCase({
     check: "string_format",
@@ -3629,6 +3673,7 @@ function _lowercase(params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uppercase(params) {
   return new $ZodCheckUpperCase({
     check: "string_format",
@@ -3636,6 +3681,7 @@ function _uppercase(params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _includes(includes, params) {
   return new $ZodCheckIncludes({
     check: "string_format",
@@ -3644,6 +3690,7 @@ function _includes(includes, params) {
     includes
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _startsWith(prefix, params) {
   return new $ZodCheckStartsWith({
     check: "string_format",
@@ -3652,6 +3699,7 @@ function _startsWith(prefix, params) {
     prefix
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _endsWith(suffix, params) {
   return new $ZodCheckEndsWith({
     check: "string_format",
@@ -3660,27 +3708,34 @@ function _endsWith(suffix, params) {
     suffix
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _overwrite(tx) {
   return new $ZodCheckOverwrite({
     check: "overwrite",
     tx
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _normalize(form) {
   return _overwrite((input) => input.normalize(form));
 }
+// @__NO_SIDE_EFFECTS__
 function _trim() {
   return _overwrite((input) => input.trim());
 }
+// @__NO_SIDE_EFFECTS__
 function _toLowerCase() {
   return _overwrite((input) => input.toLowerCase());
 }
+// @__NO_SIDE_EFFECTS__
 function _toUpperCase() {
   return _overwrite((input) => input.toUpperCase());
 }
+// @__NO_SIDE_EFFECTS__
 function _slugify() {
   return _overwrite((input) => slugify(input));
 }
+// @__NO_SIDE_EFFECTS__
 function _array(Class, element, params) {
   return new Class({
     type: "array",
@@ -3688,6 +3743,7 @@ function _array(Class, element, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _refine(Class, fn, _params) {
   const schema = new Class({
     type: "custom",
@@ -3697,6 +3753,7 @@ function _refine(Class, fn, _params) {
   });
   return schema;
 }
+// @__NO_SIDE_EFFECTS__
 function _superRefine(fn, params) {
   const ch = _check((payload) => {
     payload.addIssue = (issue2) => {
@@ -3718,6 +3775,7 @@ function _superRefine(fn, params) {
   }, params);
   return ch;
 }
+// @__NO_SIDE_EFFECTS__
 function _check(fn, params) {
   const ch = new $ZodCheck({
     check: "custom",
@@ -4574,7 +4632,7 @@ var intersectionProcessor = (schema, ctx, json, params) => {
     ...params,
     path: [...params.path, "allOf", 1]
   });
-  const isSimpleIntersection = (val) => ("allOf" in val) && Object.keys(val).length === 1;
+  const isSimpleIntersection = (val) => "allOf" in val && Object.keys(val).length === 1;
   const allOf = [
     ...isSimpleIntersection(a) ? a.allOf : [a],
     ...isSimpleIntersection(b) ? b.allOf : [b]
@@ -4600,7 +4658,7 @@ var nonoptionalProcessor = (schema, ctx, _json, params) => {
   const seen = ctx.seen.get(schema);
   seen.ref = def.innerType;
 };
-var UNREPRESENTABLE_DEFAULT = Symbol();
+var UNREPRESENTABLE_DEFAULT = /* @__PURE__ */ Symbol();
 function serializeDefaultValue(value, schema, ctx, json, params) {
   let unrepresentable = false;
   const serialized = JSON.stringify(value, (_, val) => {
@@ -5727,8 +5785,10 @@ var resolveRequest = discriminatedUnion("choice", [
 var sessionRequest = object({ repo: folder, prompt: string2().min(1).max(16000) });
 var logRequest = object({
   repo: folder,
-  scope: union([_enum(["head", "all"]), object({ ref: refName })]),
+  scope: union([_enum(["head", "all", "since"]), object({ ref: refName })]),
+  base: refName.optional(),
   tips: array(oid).optional(),
+  from: oid.optional(),
   skip: number2().int().min(0),
   query: string2().optional(),
   author: string2().optional(),
@@ -5797,7 +5857,10 @@ var integrateRequest = discriminatedUnion("action", [
   object({ repo: folder, jobId, ...seen, ...source, oid, action: literal("rebase"), autostash: boolean2().optional() })
 ]);
 var pickRequest = object({ repo: folder, jobId, ...seen, action: _enum(["cherry-pick", "revert"]), oid });
-var cleanupPreviewRequest = object({ repo: folder, oid });
+var cleanupPreviewRequest = union([
+  object({ repo: folder, oid }),
+  object({ repo: folder, base: refName.optional() })
+]);
 var message = string2().trim().min(1).refine((text) => !text.includes("\x00"), { message: "must not contain a NUL byte" });
 var cleanupRequest = object({
   repo: folder,
@@ -5806,7 +5869,8 @@ var cleanupRequest = object({
   expectedHead: oid,
   commits: array(discriminatedUnion("action", [
     object({ oid, action: _enum(["keep", "drop"]) }),
-    object({ oid, action: _enum(["reword", "squash"]), message })
+    object({ oid, action: literal("reword"), message }),
+    object({ oid, action: literal("squash"), message: message.optional() })
   ])).min(1).max(100)
 });
 var cleanupUndoRequest = object({ repo: folder, id: string2(), isDismissed: boolean2().optional() });
@@ -5927,6 +5991,14 @@ async function isOutside(root, path) {
     return false;
   const way = relative(await realpath(root), folder);
   return way.split(sep)[0] === ".." || isAbsolute2(way);
+}
+async function mergeBase(root, base, head) {
+  const { code, stdout, stderr } = await runGit(root, ["merge-base", await commitOf(root, base), await commitOf(root, head)]);
+  if (code === 0)
+    return stdout.toString("utf8").trim();
+  if (code === 1)
+    return null;
+  throw new ServiceError("GIT_FAILED", `could not find the merge base of ${base} and ${head}`, stderr);
 }
 function sha1(content) {
   return createHash("sha1").update(content).digest("hex");
@@ -6163,6 +6235,8 @@ var lines = (output) => output.toString("utf8").split(`
 `).filter(Boolean);
 async function readTips(root, scope) {
   if (scope !== "all") {
+    if (scope === "since")
+      return { tips: [], isCapped: false };
     const ref = scope === "head" ? "HEAD" : scope.ref;
     const { code } = await runGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
     return { tips: scope === "head" && code !== 0 ? [] : [await commitOf(root, ref)], isCapped: false };
@@ -6225,15 +6299,53 @@ async function readFileStart(root, { path, origPath, from }) {
 async function readLog(root, request) {
   const start = request.file && !request.tips ? await readFileStart(root, request.file) : undefined;
   const path = start?.path ?? request.file?.path;
-  const { tips, isCapped } = request.tips ? { tips: request.tips, isCapped: false } : start ? { tips: start.tip ? [start.tip] : [], isCapped: false } : await readTips(root, request.scope);
+  const isSince = request.scope === "since" && path === undefined;
+  let tips;
+  let isCapped = false;
+  let base;
+  let from;
+  let branchTotal;
+  if (request.tips) {
+    tips = request.tips;
+    if (isSince && tips.length > 0) {
+      if (!request.from)
+        throw new ServiceError("BAD_REQUEST", "the since scope needs the merge base of the earlier page");
+      from = request.from;
+    }
+  } else if (start) {
+    tips = start.tip ? [start.tip] : [];
+  } else if (isSince) {
+    const { code } = await runGit(root, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+    if (code !== 0)
+      return { tips: [], commits: [], total: 0, isDone: true, isShallow: false, isCapped: false };
+    const status = await readStatus(root);
+    const head = status.oid ?? await commitOf(root, "HEAD");
+    const baseRef = request.base ?? await defaultBase(root, status.branch);
+    if (!baseRef) {
+      return { tips: [], commits: [], total: 0, isDone: true, isShallow: false, isCapped: false, base: null, from: null };
+    }
+    const common = await mergeBase(root, baseRef, head);
+    if (common === null) {
+      return { tips: [], commits: [], total: 0, isDone: true, isShallow: false, isCapped: false, base: baseRef, from: null };
+    }
+    base = baseRef;
+    from = common;
+    tips = [head];
+    branchTotal = Number((await git(root, ["rev-list", "--count", `${common}..${head}`])).toString("utf8"));
+  } else {
+    const read = await readTips(root, request.scope);
+    tips = read.tips;
+    isCapped = read.isCapped;
+  }
   const named = path === undefined ? {} : { path };
   if (tips.length === 0)
     return { tips, commits: [], total: 0, isDone: true, isShallow: false, isCapped, ...named };
   const isFiltered = Boolean(path !== undefined || request.query?.trim() || request.author || request.since);
+  const excluded = from ?? undefined;
   const [{ commits, isDone }, unpushed, total, shallow] = await Promise.all([
-    readPage(root, tips, request, path),
+    readPage(root, tips, request, path, excluded),
     readUnpushed(root, tips),
-    request.tips || isFiltered ? undefined : git(root, ["rev-list", "--count", "--stdin"], tips.join(`
+    request.tips || isFiltered ? undefined : git(root, ["rev-list", "--count", ...excluded ? ["--not", excluded] : [], "--stdin"], tips.join(`
 `)),
     git(root, ["rev-parse", "--is-shallow-repository"])
   ]);
@@ -6244,7 +6356,10 @@ async function readLog(root, request) {
     isDone,
     isShallow: shallow.toString("utf8").trim() === "true",
     isCapped,
-    ...named
+    ...named,
+    ...base !== undefined ? { base } : {},
+    ...from !== undefined ? { from } : {},
+    ...branchTotal !== undefined ? { branchTotal } : {}
   };
 }
 async function* logRecords(root, args, tips, path) {
@@ -6289,12 +6404,12 @@ async function* logRecords(root, args, tips, path) {
   if (commit?.file)
     yield commit;
 }
-async function readPage(root, tips, { query, author, since, skip }, path) {
+async function readPage(root, tips, { query, author, since, skip }, path, from) {
   const wanted = query?.trim().toLowerCase() ?? "";
   const commits = [];
   let skipped = 0;
   const format = `--format=${path === undefined ? "" : "%x01"}%H%n%P%n%aN%n%ct%n%D%n%s%n%B`;
-  const args = [...LOG, "--stdin", "--date-order", ...since ? [`--since=${since}`] : [], format];
+  const args = [...LOG, ...from ? ["--not", from] : [], "--stdin", "--date-order", ...since ? [`--since=${since}`] : [], format];
   for await (const { record, file } of logRecords(root, args, tips, path)) {
     const [oid = "", parents = "", name = "", time = "", refs = "", subject = "", ...message] = record.split(`
 `);
@@ -7283,14 +7398,10 @@ async function readLine(root, count) {
     return { oid, parents };
   });
 }
-async function requireEditable(root, range) {
+function requireLinear(range, message = (oid) => `${short2(oid)} is a merge. Commits can be edited only above it`) {
   const merge = range.find(({ parents }) => parents.length > 1);
   if (merge)
-    throw new ServiceError("UNSUPPORTED", `${short2(merge.oid)} is a merge. Commits can be edited only above it`);
-  const unpushed = await readUnpushed(root, range.slice(0, 1).map(({ oid }) => oid));
-  const pushed = unpushed === "all" ? undefined : range.find(({ oid }) => !unpushed.has(oid));
-  if (pushed)
-    throw new ServiceError("UNSUPPORTED", `${short2(pushed.oid)} is already on a remote. Editing it would need a force push`);
+    throw new ServiceError("UNSUPPORTED", message(merge.oid));
 }
 async function readCommitObject(root, oid) {
   const object = await git(root, ["cat-file", "commit", oid]);
@@ -7337,28 +7448,22 @@ async function writeCommit(root, { headers, encoding }, message) {
 ${message}`)]);
   return text(root, ["hash-object", "-t", "commit", "-w", "--stdin"], object);
 }
-async function previewCleanup(root, { oid }) {
-  const { branch } = await readStatus(root);
-  if (branch === null)
-    throw new ServiceError("UNSUPPORTED", "HEAD is detached. Check out a branch first");
-  const line = await readLine(root, MAX_COMMITS);
-  const end = line.findIndex((commit) => commit.oid === oid);
-  if (end < 0)
-    throw new ServiceError("UNSUPPORTED", `${short2(oid)} is not among the last ${MAX_COMMITS} commits of ${branch}`);
-  const range = line.slice(0, end + 1);
-  await requireEditable(root, range);
+async function previewRange(root, branch, range) {
+  const oldest = range.at(-1)?.oid ?? "";
+  const newest = range[0]?.oid ?? "";
   const fields = ["%H", "%aN", "%ct", "%B"].join("%n");
-  const [log, keepers, raw, signing] = await Promise.all([
+  const [log, keepers, raw, signing, unpushed] = await Promise.all([
     git(root, ["log", "-z", "--no-walk=unsorted", "--no-show-signature", "--encoding=UTF-8", `--format=${fields}`, "--stdin"], range.map((commit) => commit.oid).join(`
 `)),
-    text(root, ["for-each-ref", `--contains=${oid}`, "--format=%(refname)", "refs/heads", "refs/tags"]),
+    text(root, ["for-each-ref", `--contains=${oldest}`, "--format=%(refname)", "refs/heads", "refs/tags"]),
     git(root, ["rev-list", "--header", "--no-walk", "--stdin"], range.map((commit) => commit.oid).join(`
 `)),
-    runGit(root, ["config", "--type=bool", "commit.gpgSign"])
+    runGit(root, ["config", "--type=bool", "commit.gpgSign"]),
+    readUnpushed(root, [newest])
   ]);
   return {
     branch,
-    head: range[0]?.oid ?? oid,
+    head: newest,
     commits: nulItems(log).map((entry) => {
       const [id = "", author = "", time = "", ...message] = entry.split(`
 `);
@@ -7367,8 +7472,49 @@ async function previewCleanup(root, { oid }) {
     }),
     keptBy: keepers.split(`
 `).filter((ref) => ref && ref !== `refs/heads/${branch}`).slice(0, MAX_KEEPERS).map((ref) => ref.replace(/^refs\/(heads|tags)\//, "")),
-    hasSigning: signing.stdout.toString("utf8").trim() === "true" || /^gpgsig/m.test(raw.toString("latin1"))
+    hasSigning: signing.stdout.toString("utf8").trim() === "true" || /^gpgsig/m.test(raw.toString("latin1")),
+    pushed: unpushed === "all" ? 0 : range.filter(({ oid }) => !unpushed.has(oid)).length
   };
+}
+async function previewCleanup(root, request) {
+  if ("oid" in request) {
+    const { oid } = request;
+    const { branch } = await readStatus(root);
+    if (branch === null)
+      throw new ServiceError("UNSUPPORTED", "HEAD is detached. Check out a branch first");
+    const line = await readLine(root, MAX_COMMITS);
+    const end = line.findIndex((commit) => commit.oid === oid);
+    if (end < 0)
+      throw new ServiceError("UNSUPPORTED", `${short2(oid)} is not among the last ${MAX_COMMITS} commits of ${branch}`);
+    const range = line.slice(0, end + 1);
+    requireLinear(range);
+    return previewRange(root, branch, range);
+  }
+  const { branch, oid: head } = await readStatus(root);
+  if (branch === null)
+    throw new ServiceError("UNSUPPORTED", "HEAD is detached. Check out a branch first");
+  if (head === null)
+    throw new ServiceError("UNSUPPORTED", "there are no commits yet to squash");
+  const baseRef = request.base ?? await defaultBase(root, branch);
+  if (!baseRef)
+    throw new ServiceError("UNSUPPORTED", `${branch} has no base branch to squash against`);
+  const baseName = baseRef.replace(/^refs\/(heads|remotes)\//, "");
+  const from = await mergeBase(root, baseRef, head);
+  if (from === null)
+    throw new ServiceError("UNSUPPORTED", `${branch} and ${baseName} share no history. Nothing to squash`);
+  const count = Number((await git(root, ["rev-list", "--count", `${from}..${head}`])).toString("utf8").trim());
+  if (count < 2)
+    throw new ServiceError("UNSUPPORTED", `${branch} has ${count === 0 ? "no commits" : "only one commit"} since ${baseName}. Nothing to squash`);
+  if (count > MAX_COMMITS) {
+    throw new ServiceError("UNSUPPORTED", `${branch} has ${count} commits since ${baseName}. Git+ can squash at most ${MAX_COMMITS} at a time`);
+  }
+  const range = (await text(root, ["rev-list", "--parents", `${from}..${head}`])).split(`
+`).map((line) => {
+    const [oid = "", ...parents] = line.split(" ");
+    return { oid, parents };
+  });
+  requireLinear(range, (oid) => `${short2(oid)} is a merge. Squash into one works only on a branch without merges`);
+  return { ...await previewRange(root, branch, range), base: baseRef, from };
 }
 async function planRebase(root, commits, originals) {
   const groups = [];
@@ -7380,13 +7526,17 @@ async function planRebase(root, commits, originals) {
       if (!group)
         throw new ServiceError("BAD_REQUEST", "the oldest commit that stays has nothing to be squashed into");
       group.squashed.push(entry.oid);
-      group.message = entry.message;
+      if (entry.message !== undefined)
+        group.message = entry.message;
     } else {
       groups.push({ oid: entry.oid, message: entry.action === "reword" ? entry.message : undefined, squashed: [] });
     }
   }
   if (groups.length === 0)
     throw new ServiceError("BAD_REQUEST", "at least one commit has to stay. Reset the branch to drop them all");
+  if (groups.some(({ squashed, message }) => squashed.length > 0 && message === undefined)) {
+    throw new ServiceError("BAD_REQUEST", "the squashed commit needs a message");
+  }
   const todo = [];
   const messages = [...originals.values()].map(({ message }) => message);
   let isChanged = false;
@@ -7445,7 +7595,7 @@ function startCleanup(root, request) {
     if (wanted.size !== commits.length || range.length !== commits.length || !range.every(({ oid }) => wanted.has(oid))) {
       throw new ServiceError("STALE", "the commits changed since you looked. Nothing was changed");
     }
-    await requireEditable(root, range);
+    requireLinear(range);
     const originals = new Map;
     for (const { oid, parents } of range) {
       const commit = await readCommitObject(root, oid);
@@ -8499,6 +8649,19 @@ async function readRefs(root, branch) {
   const defaultBranch = originHead || (refs.has("refs/heads/main") ? "main" : refs.has("refs/heads/master") ? "master" : null);
   return { upstream, defaultBranch };
 }
+async function defaultBase(root, branch) {
+  const { defaultBranch } = await readRefs(root, branch);
+  if (!defaultBranch)
+    return null;
+  const remote = `refs/remotes/origin/${defaultBranch}`;
+  const candidates = branch === defaultBranch ? [`${branch}@{upstream}`] : [remote, `refs/heads/${defaultBranch}`];
+  for (const candidate of candidates) {
+    const { code, stdout } = await runGit(root, ["rev-parse", "--verify", "--quiet", "--symbolic-full-name", candidate]);
+    if (code === 0)
+      return stdout.toString("utf8").trim();
+  }
+  return null;
+}
 
 // src/service/diff.ts
 var MAX_SIDE_BYTES = 5 * 1024 * 1024;
@@ -9205,12 +9368,9 @@ async function readCompare(root, { base, filter, limit, open }) {
   const ref = base ?? await defaultBase(root, status.branch);
   if (!ref)
     return { kind: "no-base" };
-  const { code, stdout, stderr } = await runGit(root, ["merge-base", await commitOf(root, ref), status.oid]);
-  if (code === 1)
+  const from = await mergeBase(root, ref, status.oid);
+  if (from === null)
     return { kind: "unrelated", base: ref };
-  if (code !== 0)
-    throw new ServiceError("GIT_FAILED", `could not compare with ${ref}`, stderr);
-  const from = stdout.toString("utf8").trim();
   const untracked = status.unstaged.filter((entry) => entry.status === "?");
   const [commits, { tracked, added }] = await Promise.all([
     git(root, ["rev-list", "--count", `${from}..${status.oid}`]),
@@ -9235,19 +9395,6 @@ ${origPath ?? ""}`.toLowerCase().includes(wanted));
     additions: sum(({ additions }) => additions),
     deletions: sum(({ deletions }) => deletions)
   };
-}
-async function defaultBase(root, branch) {
-  const { defaultBranch } = await readRefs(root, branch);
-  if (!defaultBranch)
-    return null;
-  const remote = `refs/remotes/origin/${defaultBranch}`;
-  const candidates = branch === defaultBranch ? [`${branch}@{upstream}`] : [remote, `refs/heads/${defaultBranch}`];
-  for (const candidate of candidates) {
-    const { code, stdout } = await runGit(root, ["rev-parse", "--verify", "--quiet", "--symbolic-full-name", candidate]);
-    if (code === 0)
-      return stdout.toString("utf8").trim();
-  }
-  return null;
 }
 async function readTracked(root, from, untracked) {
   return withIndexCopy(root, async (env) => {

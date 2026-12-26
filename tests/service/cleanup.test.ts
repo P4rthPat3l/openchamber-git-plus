@@ -274,6 +274,7 @@ test('refuses before it writes anything', async () => {
   expect(await send([keep(oid.c), keep(oid.d)])).toMatchObject(refused('BAD_REQUEST'));
   expect(await send([reword(oid.c, 'c'), keep(oid.d)])).toMatchObject(refused('BAD_REQUEST'));
   expect(await send([reword(oid.d, '  \n ')])).toMatchObject(refused('BAD_REQUEST'));
+  expect(await send([keep(oid.a), keep(oid.b), keep(oid.c), { oid: oid.d ?? '', action: 'squash' }])).toMatchObject(refused('BAD_REQUEST'));
   expect(await send(Array.from({ length: 101 }, () => keep(oid.d)))).toMatchObject(refused('BAD_REQUEST'));
   expect(await send(all, { commits: [...all].reverse().slice(1) })).toMatchObject(refused('STALE'));
   expect([loose(), head(repo), status(repo)]).toEqual([objects, before, '']);
@@ -284,7 +285,7 @@ test('refuses before it writes anything', async () => {
   expect((await service.post('/cleanup/preview', { repo, oid: oid.c })).body.error?.message).toContain('detached');
 });
 
-test('refuses a commit that a remote has, a merge, and one that is not on the branch', async () => {
+test('previews a pushed commit and refuses a merge and one that is not on the branch', async () => {
   const { repo, oid } = letters('ab');
   const remote = temporaryFolder();
   git(remote, 'init', '-q', '--bare');
@@ -292,8 +293,14 @@ test('refuses a commit that a remote has, a merge, and one that is not on the br
   git(repo, 'push', '-q', 'origin', `${oid.a}:refs/heads/elsewhere`);
   const preview = (id = '') => service.post<CleanupPreview>('/cleanup/preview', { repo, oid: id });
 
-  expect((await preview(oid.a)).body.error?.message).toContain('already on a remote');
-  expect(await start(request(repo, [keep(oid.a), reword(oid.b, 'B')]))).toMatchObject(refused('UNSUPPORTED'));
+  expect((await preview(oid.a)).body).toMatchObject({
+    head: oid.b,
+    pushed: 1,
+    commits: [
+      { oid: oid.b, message: 'b' },
+      { oid: oid.a, message: 'a' },
+    ],
+  });
   expect((await preview(oid.b)).body.commits).toHaveLength(1);
 
   git(repo, 'switch', '-qc', 'side', oid.a ?? '');
@@ -1444,4 +1451,150 @@ posix('a commit that lands while a cut off Undo is finished stays on the branch'
   expect(git(repo, 'stash', 'list')).toContain('Before editing commits');
   git(repo, 'checkout', '-qf', 'main');
   await restarted(data, async (next) => expect((await stateOf(repo, next)).cleanup).toMatchObject({ from: null, stash: 'kept' }));
+});
+
+test('edits commits on a remote branch, and Undo stays until the rewrite reaches a remote', async () => {
+  const { repo, oid } = letters('ab');
+  const remote = temporaryFolder();
+  git(remote, 'init', '-q', '--bare');
+  git(repo, 'remote', 'add', 'origin', remote);
+  git(repo, 'push', '-q', '-u', 'origin', 'main');
+
+  const before = head(repo);
+  expect((await service.post<CleanupPreview>('/cleanup/preview', { repo, oid: oid.a })).body).toMatchObject({ pushed: 2 });
+  expect(await edit(repo, [keep(oid.a), reword(oid.b, 'B edited')])).toMatchObject({ status: 'done' });
+  expect(subjects(repo)).toEqual(['B edited', 'a', 'base']);
+
+  const cleanup = (await stateOf(repo)).cleanup;
+  expect(cleanup?.from).toBe(before);
+  expect(await undo(repo)).toEqual(OK);
+  expect(head(repo)).toBe(before);
+
+  expect(await edit(repo, [keep(oid.a), reword(oid.b, 'B edited')])).toMatchObject({ status: 'done' });
+  const edited = head(repo);
+  const id = (await stateOf(repo)).cleanup?.id ?? '';
+  git(repo, 'update-ref', 'refs/remotes/origin/main', edited);
+  expect((await stateOf(repo)).cleanup).toBeNull();
+  expect(await service.post('/cleanup/undo', { repo, id })).toMatchObject(refused('STALE'));
+  expect(git(repo, 'status', '--porcelain')).toBe('');
+  expect(head(repo)).toBe(edited);
+  expect(oid.b).toBe(before);
+});
+
+test('previews and squashes every commit since the base, keeping the oldest author, date and merge base', async () => {
+  const repo = repository({ 'base.txt': 'base\n' });
+  setAuthor(repo);
+  const base = head(repo);
+  git(repo, 'switch', '-qc', 'feature');
+  const a = commit(repo, { 'a.txt': 'a\n' }, 'a', '--author=Ann <ann@x.invalid>', '--date=2020-01-01T10:00:00+0000');
+  const b = commit(repo, { 'b.txt': 'b\n' }, 'b', '--author=Bo <bo@x.invalid>', '--date=2020-01-02T10:00:00+0000');
+  const c = commit(repo, { 'c.txt': 'c\n' }, 'c', '--author=Cy <cy@x.invalid>', '--date=2020-01-03T10:00:00+0000');
+  git(repo, 'switch', '-q', 'main');
+  commit(repo, { 'main.txt': 'm\n' }, 'main moves');
+  git(repo, 'switch', '-q', 'feature');
+  const oldTree = tree(repo);
+
+  const answer = await service.post<CleanupPreview>('/cleanup/preview', { repo, base: 'refs/heads/main' });
+  expect(answer.status).toBe(200);
+  expect(answer.body).toMatchObject({ branch: 'feature', head: c, base: 'refs/heads/main', from: base, pushed: 0, keptBy: [] });
+  expect(answer.body.commits.map(({ oid, message, author }) => [oid, message, author])).toEqual([
+    [c, 'c', 'Cy'],
+    [b, 'b', 'Bo'],
+    [a, 'a', 'Ann'],
+  ]);
+
+  const steps: Step[] = [
+    { oid: a, action: 'keep' },
+    { oid: b, action: 'squash' },
+    { oid: c, action: 'squash', message: 'All three\n\n\n\n# kept  ' },
+  ];
+  expect(await edit(repo, steps)).toMatchObject({ status: 'done' });
+  expect(head(repo, 'HEAD~1')).toBe(base);
+  expect(tree(repo)).toBe(oldTree);
+  expect(message(repo)).toBe('All three\n\n# kept\n');
+  expect(git(repo, 'show', '-s', '--format=%an', 'HEAD').trim()).toBe('Ann');
+  expect(git(repo, 'show', '-s', '--format=%ad', '--date=raw', 'HEAD').trim()).toBe('1577872800 +0000');
+  expect(git(repo, 'log', '-1', '--format=%s', 'HEAD~1').trim()).toBe('base');
+
+  expect(await undo(repo)).toEqual(OK);
+  expect(head(repo)).toBe(c);
+  expect(subjects(repo)).toEqual(['c', 'b', 'a', 'base']);
+});
+
+test('a branch squash preview refuses no base, unrelated histories, fewer than two commits, over 100 and a merge', async () => {
+  const noBase = repository({ 'a.txt': 'a\n' });
+  setAuthor(noBase);
+  git(noBase, 'branch', '-m', 'trunk');
+  expect((await service.post('/cleanup/preview', { repo: noBase })).body.error?.message).toContain('no base branch');
+
+  const one = repository({ 'a.txt': 'a\n' });
+  setAuthor(one);
+  git(one, 'switch', '-qc', 'feature');
+  expect((await service.post('/cleanup/preview', { repo: one, base: 'refs/heads/main' })).body.error?.message).toContain('no commits');
+  commit(one, { 'b.txt': 'b\n' }, 'one');
+  expect((await service.post('/cleanup/preview', { repo: one, base: 'refs/heads/main' })).body.error?.message).toContain('only one commit');
+
+  const apart = repository({ 'a.txt': 'a\n' });
+  setAuthor(apart);
+  git(apart, 'switch', '-q', '--orphan', 'island');
+  commit(apart, { 'b.txt': 'b\n' }, 'island');
+  expect((await service.post('/cleanup/preview', { repo: apart, base: 'refs/heads/main' })).body.error?.message).toContain('share no history');
+
+  const many = repository({ 'a.txt': 'a\n' });
+  setAuthor(many);
+  git(many, 'switch', '-qc', 'feature');
+  const sameTree = tree(many);
+  let parent = head(many);
+  for (let index = 0; index < 101; index += 1) parent = git(many, 'commit-tree', sameTree, '-p', parent, '-m', `step ${index}`).trim();
+  git(many, 'update-ref', 'refs/heads/feature', parent);
+  const over = await service.post('/cleanup/preview', { repo: many, base: 'refs/heads/main' });
+  expect(over.body.error?.message).toContain('101');
+  expect(over.body.error?.message).toContain('100');
+
+  const merged = repository({ 'a.txt': 'a\n' });
+  setAuthor(merged);
+  git(merged, 'switch', '-qc', 'side');
+  commit(merged, { 's.txt': 's\n' }, 'side');
+  git(merged, 'switch', '-q', 'main');
+  commit(merged, { 'm.txt': 'm\n' }, 'main');
+  git(merged, 'switch', '-q', 'side');
+  git(merged, 'merge', '--no-edit', 'main');
+  const merge = head(merged);
+  const withMerge = await service.post('/cleanup/preview', { repo: merged, base: 'refs/heads/main' });
+  expect(withMerge.body.error?.message).toContain(merge.slice(0, 7));
+  expect(withMerge.body.error?.message).toContain('merge');
+
+  git(merged, 'switch', '--detach', '-q');
+  expect((await service.post('/cleanup/preview', { repo: merged, base: 'refs/heads/main' })).body.error?.message).toContain('detached');
+});
+
+test('a squash request with a moved head changes nothing, and a squash can edit pushed commits', async () => {
+  const repo = repository({ 'base.txt': 'base\n' });
+  setAuthor(repo);
+  const base = head(repo);
+  const remote = temporaryFolder();
+  git(remote, 'init', '-q', '--bare');
+  git(repo, 'remote', 'add', 'origin', remote);
+  git(repo, 'switch', '-qc', 'feature');
+  const a = commit(repo, { 'a.txt': 'a\n' }, 'a');
+  const b = commit(repo, { 'b.txt': 'b\n' }, 'b');
+  git(repo, 'push', '-q', '-u', 'origin', 'feature');
+
+  const preview = (await service.post<CleanupPreview>('/cleanup/preview', { repo, base: 'refs/heads/main' })).body;
+  expect(preview).toMatchObject({ branch: 'feature', head: b, base: 'refs/heads/main', from: base, pushed: 2 });
+  const steps: Step[] = [
+    { oid: a, action: 'keep' },
+    { oid: b, action: 'squash', message: 'ab' },
+  ];
+  const before = head(repo);
+  expect(await start(request(repo, steps))).toMatchObject({ status: 200 });
+  expect((await service.finishedJob(repo)).status).toBe('done');
+  expect(head(repo)).not.toBe(before);
+  expect(subjects(repo)).toEqual(['ab', 'base']);
+
+  const moved = request(repo, [{ oid: a, action: 'keep' }, { oid: b, action: 'squash', message: 'ab' }]);
+  commit(repo, { 'c.txt': 'c\n' }, 'new head');
+  const after = head(repo);
+  expect(await start({ ...moved, expectedHead: before })).toMatchObject(refused('STALE'));
+  expect(head(repo)).toBe(after);
 });

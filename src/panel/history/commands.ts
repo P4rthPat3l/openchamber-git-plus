@@ -114,7 +114,7 @@ export function commitItems(options: {
     const ask = (testId: string, title: string, body: string, confirmLabel: string, onConfirm: () => void) =>
       actions.ask({ testId, title, body: `${body}${actions.warning}`, confirmLabel, onConfirm });
     // Why this commit cannot be edited, as far as the list can tell.
-    const fixed = isPushed ? t('history.fixed.pushed') : commit.parents.length > 1 ? t('history.fixed.merge') : head.branch === null ? t('history.fixed.noBranch') : undefined;
+    const fixed = commit.parents.length > 1 ? t('history.fixed.merge') : head.branch === null ? t('history.fixed.noBranch') : undefined;
     return [
       { id: 'copy-hash', label: t('history.menu.copyHash'), isDisabled: false, onPick: () => void actions.copy(oid) },
       { id: 'copy-message', label: t('history.menu.copyMessage'), isDisabled: false, onPick: () => void copyMessage(repo, commit) },

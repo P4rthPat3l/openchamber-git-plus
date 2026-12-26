@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git, repository, setAuthor, temporaryFolder, write } from '../service/harness.ts';
-import { commitFile, expect, head, open, press, test } from './fixtures.ts';
+import { commitFile, expect, head, open, press, test, withRemote } from './fixtures.ts';
 
 const short = (repo: string, ref = 'HEAD') => head(repo, ref).slice(0, 7);
 const subjects = (repo: string) => git(repo, 'log', '--format=%s').trim().split('\n');
@@ -308,7 +308,7 @@ test('an Undo that was cut off with HEAD detached is finished from the banner', 
   expect([git(repo, 'branch', '--show-current').trim(), head(repo), status(repo)]).toEqual(['main', before, ' M base.txt']);
 });
 
-test('the menu says why a pushed commit and a merge cannot be edited', async ({ page }) => {
+test('the menu refuses a merge and allows a pushed commit', async ({ page }) => {
   const repo = branch('a', 'b');
   const remote = temporaryFolder();
   git(remote, 'init', '-q', '--bare');
@@ -327,8 +327,8 @@ test('the menu says why a pushed commit and a merge cannot be edited', async ({ 
   await expect(item).toContainText('Merge');
   await page.keyboard.press('Escape');
   await page.getByTestId(`history-commit-row-${short(repo, 'HEAD~2')}`).click({ button: 'right' });
-  await expect(item).toBeDisabled();
-  await expect(item).toContainText('Pushed');
+  await expect(item).toBeEnabled();
+  await expect(item).not.toContainText('Pushed');
   await page.keyboard.press('Escape');
   // Only the service can tell that a merge stands above this one.
   await openEditor(page, short(repo, 'HEAD^2'));
@@ -575,4 +575,46 @@ test('a step that could not run shows what Git said, and Continue runs it again'
   await page.getByTestId('commit-button').click();
   await expect(banner).toHaveCount(0);
   expect(subjects(repo)).toEqual(['a', 'b', 'base']);
+});
+
+test('edits a pushed commit, warns, and force pushes from the banner', async ({ page }) => {
+  const { repo, remote } = withRemote();
+  git(repo, 'switch', '-qc', 'feature');
+  commitFile(repo, 'a.txt', 'a2\n', 'feature one');
+  commitFile(repo, 'b.txt', 'b\n', 'feature two');
+  git(repo, 'push', '-q', '-u', 'origin', 'feature');
+  await open(page, repo);
+  await page.getByTestId('view-tab-history').click();
+  await openEditor(page, short(repo, 'HEAD~1'));
+  await expect(page.getByTestId('edit-commits').locator('li').first()).toBeVisible();
+  await action(page, short(repo)).selectOption('reword');
+  await message(page, short(repo)).fill('feature two, rewritten');
+  await applyButton(page).click();
+  const dialog = page.getByTestId('edit-commits-dialog');
+  await expect(dialog).toContainText('2 commits are already on a remote branch. Updating that branch needs a force push.');
+  await press(page, 'edit-commits-dialog-confirm');
+
+  await expect(page.getByTestId('edited-force-push-button')).toBeVisible();
+  await page.getByTestId('edited-force-push-button').click();
+  const force = page.getByTestId('force-dialog');
+  await expect(force).toContainText('This removes 1 commit from origin/feature.');
+  await press(page, 'force-dialog-confirm');
+  await expect.poll(() => git(remote, 'rev-parse', 'refs/heads/feature').trim()).toBe(head(repo));
+  expect(git(repo, 'log', '-1', '--format=%s', 'HEAD').trim()).toBe('feature two, rewritten');
+  await expect(page.getByTestId('edited-banner')).toHaveCount(0);
+});
+
+test('an edit without an upstream behind the branch shows no force push button', async ({ page }) => {
+  const repo = branch('a', 'b');
+  const before = head(repo);
+  await open(page, repo);
+  await page.getByTestId('view-tab-history').click();
+  await openEditor(page, short(repo, 'HEAD~1'));
+  await expect(page.getByTestId('edit-commits').locator('li').first()).toBeVisible();
+  await action(page, short(repo)).selectOption('reword');
+  await message(page, short(repo)).fill('b again');
+  await confirm(page);
+  await expect(page.getByTestId('edited-banner')).toBeVisible();
+  await expect(page.getByTestId('edited-force-push-button')).toHaveCount(0);
+  expect(head(repo)).not.toBe(before);
 });

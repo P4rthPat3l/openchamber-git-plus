@@ -8,6 +8,7 @@ import { t, type PanelKey } from '../i18n.ts';
 import { Button, Empty, IconButton, Spinner } from '../kit.tsx';
 import { isTooLong, post, toFailure, type Host } from '../service.ts';
 import { ago } from './labels.tsx';
+import { commitEditNotes } from './notes.ts';
 
 type Action = CleanupRequest['commits'][number]['action'];
 type Original = CleanupPreview['commits'][number];
@@ -186,18 +187,15 @@ export function EditCommits({ host, repo, repoName, viewId, edit, onChange, onCl
     });
 
   const apply = () => {
-    const { keptBy = [], hasSigning } = loaded?.preview ?? {};
-    const isDirty = repo.state.staged.length > 0 || repo.state.unstaged.some(({ status }) => status !== '?');
+    if (!loaded) return;
     const notes = [
       `${summary}.`,
       dropped.length ? t(dropped.length === 1 ? 'edit.notes.droppedOne' : 'edit.notes.droppedMany', { count: dropped.length }) : '',
-      isDirty ? t('edit.notes.dirty') : '',
-      hasSigning ? t('edit.notes.signing') : '',
-      keptBy.length ? t(keptBy.length === 1 ? 'edit.notes.keptOne' : 'edit.notes.keptMany', { names: keptBy.join(', ') }) : '',
+      ...commitEditNotes(repo, loaded.preview),
     ];
     actions.ask({
       testId: 'edit-commits-dialog',
-      title: t('edit.confirmTitle', { branch: loaded?.preview.branch ?? '' }),
+      title: t('edit.confirmTitle', { branch: loaded.preview.branch }),
       body: `${notes.filter(Boolean).join(' ')}${actions.warning}`,
       details: dropped.length ? fileList(dropped.map((row) => `${row.oid.slice(0, 7)} ${subjectOf(row.message)}`)) : undefined,
       confirmLabel: t('edit.confirm'),

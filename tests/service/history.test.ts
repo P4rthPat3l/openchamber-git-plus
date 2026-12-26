@@ -648,3 +648,110 @@ test.skipIf(process.platform === 'win32')('a repository deleted while its author
     other.stop();
   }
 });
+
+test('lists only the branch commits since its base, also after a rebase and when the base moves on', async () => {
+  const repo = simple({ 'a.txt': 'a\n' });
+  const base = head(repo);
+  git(repo, 'switch', '-qc', 'feature');
+  const one = commit(repo, 'one', { 'one.txt': '1\n' });
+  const two = commit(repo, 'two', { 'two.txt': '2\n' });
+  git(repo, 'switch', '-q', 'main');
+  const mainOne = commit(repo, 'main one', { 'm.txt': 'm\n' });
+  git(repo, 'switch', '-q', 'feature');
+  git(repo, 'rebase', '-q', 'main');
+  const replayedOne = head(repo, 'HEAD~1');
+  const replayedTwo = head(repo);
+  git(repo, 'switch', '-q', 'main');
+  const mainTwo = commit(repo, 'main two', { 'm2.txt': 'm2\n' });
+  git(repo, 'switch', '-q', 'feature');
+
+  const answer = await log(repo, { scope: 'since' });
+
+  expect(answer).toMatchObject({ base: 'refs/heads/main', from: mainOne, total: 2, branchTotal: 2, isDone: true });
+  expect(subjects(answer)).toEqual(['two', 'one']);
+  expect(answer.commits.map(({ oid }) => oid)).toEqual([replayedTwo, replayedOne]);
+  expect(answer.commits.map(({ oid }) => oid)).not.toContain(one);
+  expect(answer.commits.map(({ oid }) => oid)).not.toContain(two);
+  expect(answer.commits.map(({ oid }) => oid)).not.toContain(mainTwo);
+  expect(answer.commits.every(({ isPushed }) => !isPushed)).toBe(true);
+  expect(head(repo)).not.toBe(two);
+  expect(head(repo, 'HEAD~2')).toBe(mainOne);
+  expect(base).toBe(head(repo, 'HEAD~3'));
+});
+
+test('the since scope pages by tips and from, keeps its branch count under filters, and ignores the scope for file history', async () => {
+  const repo = simple({ 'a.txt': 'a\n' });
+  git(repo, 'switch', '-qc', 'feature');
+  addCommits(repo, 'feature', 130);
+  const first = await log(repo, { scope: 'since' });
+
+  expect(first).toMatchObject({ base: 'refs/heads/main', branchTotal: 130, total: 130, isDone: false });
+  expect(first.commits).toHaveLength(100);
+
+  commit(repo, 'newest');
+  const second = await log(repo, { scope: 'since', tips: first.tips, from: first.from ?? undefined, skip: 100 });
+  expect(second.isDone).toBe(true);
+  expect(second.commits).toHaveLength(30);
+  const all = [...first.commits, ...second.commits].map(({ oid }) => oid);
+  expect(new Set(all).size).toBe(130);
+  expect(all).not.toContain(head(repo));
+
+  const filtered = await log(repo, { scope: 'since', query: 'feature 1' });
+  expect(filtered.branchTotal).toBe(131);
+  expect(filtered.total).toBeUndefined();
+  expect(filtered.commits.length).toBeGreaterThan(0);
+  expect(filtered.commits.every(({ subject }) => /feature 1/.test(subject))).toBe(true);
+
+  const fileHead = await log(repo, { file: { path: 'a.txt' } });
+  const fileSince = await log(repo, { scope: 'since', file: { path: 'a.txt' } });
+  expect(fileSince.commits.map(({ oid }) => oid)).toEqual(fileHead.commits.map(({ oid }) => oid));
+  expect(fileSince.base).toBeUndefined();
+  expect(fileSince.from).toBeUndefined();
+});
+
+test('says no base, unrelated history, no commits since base, a deleted base and no commits yet', async () => {
+  const trunk = simple({ 'a.txt': 'a\n' });
+  git(trunk, 'branch', '-m', 'trunk');
+  expect(await log(trunk, { scope: 'since' })).toMatchObject({ base: null, from: null, commits: [], isDone: true });
+
+  const apart = simple({ 'a.txt': 'a\n' });
+  git(apart, 'switch', '-q', '--orphan', 'island');
+  commit(apart, 'island', { 'b.txt': 'b\n' });
+  expect(await log(apart, { scope: 'since' })).toMatchObject({ base: 'refs/heads/main', from: null, commits: [], isDone: true });
+
+  const level = simple({ 'a.txt': 'a\n' });
+  const tip = head(level);
+  expect(await log(level, { scope: 'since', base: 'refs/heads/main' })).toMatchObject({
+    base: 'refs/heads/main',
+    from: tip,
+    total: 0,
+    branchTotal: 0,
+    commits: [],
+    isDone: true,
+  });
+  expect(await service.post('/log', { repo: level, scope: 'since', base: 'refs/heads/gone', skip: 0 })).toMatchObject(failed('BAD_REQUEST'));
+
+  const unborn = repository();
+  const empty = await log(unborn, { scope: 'since' });
+  expect(empty).toMatchObject({ commits: [], isDone: true });
+  expect(empty.base).toBeUndefined();
+  expect(empty.from).toBeUndefined();
+});
+
+test('a branch merge commit is a row in the since list', async () => {
+  const repo = simple({ 'a.txt': 'a\n' });
+  git(repo, 'switch', '-qc', 'feature');
+  commit(repo, 'feature work', { 'f.txt': 'f\n' });
+  git(repo, 'switch', '-q', 'main');
+  commit(repo, 'main work', { 'm.txt': 'm\n' });
+  git(repo, 'switch', '-q', 'feature');
+  git(repo, 'merge', '-q', '--no-edit', 'main');
+  const merge = head(repo);
+
+  const answer = await log(repo, { scope: 'since' });
+
+  expect(answer.commits.map(({ oid }) => oid)).toContain(merge);
+  expect(answer.commits.find(({ oid }) => oid === merge)?.parents).toHaveLength(2);
+  expect(answer.base).toBe('refs/heads/main');
+  expect(answer.from).toBe(head(repo, 'main'));
+});

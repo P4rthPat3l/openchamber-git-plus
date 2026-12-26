@@ -370,5 +370,5 @@ export function repoCommands(options: {
     ];
   };
 
-  return { switchTo, checkout, create, rename, remove, removeRemote, updateBranch, stash, restore, drop, operate, menu, undoEdit, closeEdit };
+  return { switchTo, checkout, create, rename, remove, removeRemote, updateBranch, stash, restore, drop, operate, menu, undoEdit, closeEdit, forcePush: (repo: Repo) => sync.forcePush(repo) };
 }

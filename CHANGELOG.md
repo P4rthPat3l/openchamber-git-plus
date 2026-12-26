@@ -18,6 +18,8 @@
 - A file with one conflict no longer repeats its choices above it, and Apply is called Save and stage.
 - Typing right after you tick Amend last commit can no longer be replaced by the last commit's message.
 - The rail badge count comes back after the panel opens when an edit leaves the number of changed files the same.
+- History lists a branch's commits since its base and can squash them into one commit with an editable message. The squash dialog lists every commit it includes, and the list marks the oldest commit since the base.
+- Edit commits accepts commits already on a remote branch, warns before rewriting them, and the Commits edited banner offers Force push after previewing the replaced commits.
 
 ## 1.0.0
 

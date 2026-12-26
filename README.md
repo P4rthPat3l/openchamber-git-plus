@@ -38,7 +38,7 @@ Select a file to see its diff. In the side by side view, `«` stages a block and
 | Sync | Fetch, on request or every 10 minutes, pull, push, publish, and force push after seeing which commits it replaces |
 | Branches | Search, create, rename, delete, switch, merge and rebase. The Compare tab shows everything your branch changes against another one |
 | Stashes | Stash everything or one file, then apply it and keep or delete the stash |
-| History | Search and filter commits, follow one file through its renames, compare a merge with either parent, cherry-pick, revert and reset. Reword, squash, drop and reorder commits that are not pushed, with Undo |
+| History | Search and filter commits, follow one file through its renames, compare a merge with either parent, cherry-pick, revert and reset. List a branch's commits since its base, squash them into one commit, and reword, squash, drop and reorder commits including pushed ones with Undo. Force push after an edit from the banner |
 | Conflicts | Choose current, incoming, both or typed text for each conflict, or one side for the whole file. Keep or delete a file, ask an agent, then finish or abort |
 
 A folder that holds several repositories shows them all in one list.

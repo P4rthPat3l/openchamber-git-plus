@@ -1,6 +1,7 @@
 import type { AuthorsRequest, ChangedFile, CommitDetails, CommitDiffRequest, CommitReadRequest, DiffAnswer, LogAnswer, LogCommit, LogRequest, Ref } from '../contract.ts';
 import { diffCommits, emptyTree, readChangedFiles } from './diff.ts';
-import { commitOf, git, gitRecords, runGit, ServiceError } from './git.ts';
+import { commitOf, git, gitRecords, mergeBase, runGit, ServiceError } from './git.ts';
+import { defaultBase, readStatus } from './state.ts';
 
 const PAGE = 100;
 const FILES_PAGE = 200;
@@ -15,6 +16,8 @@ const lines = (output: Buffer) => output.toString('utf8').split('\n').filter(Boo
 
 async function readTips(root: string, scope: LogRequest['scope']): Promise<{ tips: string[]; isCapped: boolean }> {
   if (scope !== 'all') {
+    // The since scope resolves its own tips and merge base.
+    if (scope === 'since') return { tips: [], isCapped: false };
     const ref = scope === 'head' ? 'HEAD' : scope.ref;
     // Before the first commit there is no history to read.
     const { code } = await runGit(root, ['rev-parse', '--verify', '--quiet', 'HEAD']);
@@ -88,19 +91,51 @@ async function readFileStart(root: string, { path, origPath, from }: FileRef): P
 export async function readLog(root: string, request: LogRequest): Promise<LogAnswer> {
   const start = request.file && !request.tips ? await readFileStart(root, request.file) : undefined;
   const path = start?.path ?? request.file?.path;
-  const { tips, isCapped } = request.tips
-    ? { tips: request.tips, isCapped: false }
-    : start
-      ? { tips: start.tip ? [start.tip] : [], isCapped: false }
-      : await readTips(root, request.scope);
+  const isSince = request.scope === 'since' && path === undefined;
+  let tips: string[];
+  let isCapped = false;
+  let base: string | null | undefined;
+  let from: string | null | undefined;
+  let branchTotal: number | undefined;
+  if (request.tips) {
+    tips = request.tips;
+    if (isSince && tips.length > 0) {
+      if (!request.from) throw new ServiceError('BAD_REQUEST', 'the since scope needs the merge base of the earlier page');
+      from = request.from;
+    }
+  } else if (start) {
+    tips = start.tip ? [start.tip] : [];
+  } else if (isSince) {
+    const { code } = await runGit(root, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+    // Before the first commit there is no history, and no base to resolve yet.
+    if (code !== 0) return { tips: [], commits: [], total: 0, isDone: true, isShallow: false, isCapped: false };
+    const status = await readStatus(root);
+    const head = status.oid ?? (await commitOf(root, 'HEAD'));
+    const baseRef = request.base ?? (await defaultBase(root, status.branch));
+    if (!baseRef) {
+      return { tips: [], commits: [], total: 0, isDone: true, isShallow: false, isCapped: false, base: null, from: null };
+    }
+    const common = await mergeBase(root, baseRef, head);
+    if (common === null) {
+      return { tips: [], commits: [], total: 0, isDone: true, isShallow: false, isCapped: false, base: baseRef, from: null };
+    }
+    base = baseRef;
+    from = common;
+    tips = [head];
+    branchTotal = Number((await git(root, ['rev-list', '--count', `${common}..${head}`])).toString('utf8'));
+  } else {
+    const read = await readTips(root, request.scope);
+    tips = read.tips;
+    isCapped = read.isCapped;
+  }
   const named = path === undefined ? {} : { path };
   if (tips.length === 0) return { tips, commits: [], total: 0, isDone: true, isShallow: false, isCapped, ...named };
-  // A count of every commit says nothing about the ones that are left.
   const isFiltered = Boolean(path !== undefined || request.query?.trim() || request.author || request.since);
+  const excluded = from ?? undefined;
   const [{ commits, isDone }, unpushed, total, shallow] = await Promise.all([
-    readPage(root, tips, request, path),
+    readPage(root, tips, request, path, excluded),
     readUnpushed(root, tips),
-    request.tips || isFiltered ? undefined : git(root, ['rev-list', '--count', '--stdin'], tips.join('\n')),
+    request.tips || isFiltered ? undefined : git(root, ['rev-list', '--count', ...(excluded ? ['--not', excluded] : []), '--stdin'], tips.join('\n')),
     git(root, ['rev-parse', '--is-shallow-repository']),
   ]);
   return {
@@ -111,6 +146,9 @@ export async function readLog(root: string, request: LogRequest): Promise<LogAns
     isShallow: shallow.toString('utf8').trim() === 'true',
     isCapped,
     ...named,
+    ...(base !== undefined ? { base } : {}),
+    ...(from !== undefined ? { from } : {}),
+    ...(branchTotal !== undefined ? { branchTotal } : {}),
   };
 }
 
@@ -157,13 +195,13 @@ async function* logRecords(root: string, args: string[], tips: string[], path: s
   if (commit?.file) yield commit;
 }
 
-async function readPage(root: string, tips: string[], { query, author, since, skip }: LogRequest, path: string | undefined) {
+async function readPage(root: string, tips: string[], { query, author, since, skip }: LogRequest, path: string | undefined, from: string | undefined) {
   const wanted = query?.trim().toLowerCase() ?? '';
   const commits: Omit<LogCommit, 'isPushed'>[] = [];
   let skipped = 0;
   // Git can only ask for a message and an author together, so either of them is matched here.
   const format = `--format=${path === undefined ? '' : '%x01'}%H%n%P%n%aN%n%ct%n%D%n%s%n%B`;
-  const args = [...LOG, '--stdin', '--date-order', ...(since ? [`--since=${since}`] : []), format];
+  const args = [...LOG, ...(from ? ['--not', from] : []), '--stdin', '--date-order', ...(since ? [`--since=${since}`] : []), format];
   for await (const { record, file } of logRecords(root, args, tips, path)) {
     const [oid = '', parents = '', name = '', time = '', refs = '', subject = '', ...message] = record.split('\n');
     if (author && name !== author) continue;

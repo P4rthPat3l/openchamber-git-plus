@@ -155,7 +155,7 @@ export function syncCommands(host: Host, viewId: string, actions: Actions, isMul
         details: output(error.output),
         confirmLabel: t('sync.pullAndPush'),
         onConfirm: () => pullAndPush(repo, action),
-        other: { label: t('sync.forcePush'), onPick: () => forcePush(repo, action) },
+        other: { label: t('sync.forcePush'), onPick: () => forcePushTo(repo, action) },
       });
     }
     actions.ask({
@@ -198,7 +198,7 @@ export function syncCommands(host: Host, viewId: string, actions: Actions, isMul
     });
 
   /** Lists what would be lost before anything is replaced. */
-  const forcePush = (repo: Repo, push: Extract<PushAction, { action: 'push' }>) => {
+  const forcePushTo = (repo: Repo, push: Extract<PushAction, { action: 'push' }>) => {
     const { branch, remote, target } = push;
     void actions.write(t('sync.action.checkRemote'), async () => {
       const job = await attempt(repo, { action: 'preview', branch, remote, target });
@@ -212,9 +212,16 @@ export function syncCommands(host: Host, viewId: string, actions: Actions, isMul
         confirmLabel: t('sync.forcePush'),
         isDestructive: true,
         onConfirm: () =>
-          void actions.write(t('sync.action.forcePush'), () => attempt(repo, { action: 'force', oid, remote, target, remoteOid }, () => forcePush(repo, push))),
+          void actions.write(t('sync.action.forcePush'), () => attempt(repo, { action: 'force', oid, remote, target, remoteOid }, () => forcePushTo(repo, push))),
       });
     });
+  };
+
+  /** Force pushes the current branch to its configured upstream. */
+  const forcePush = (repo: Repo) => {
+    const { head, upstream } = repo.state;
+    if (!head.branch || !upstream) return;
+    forcePushTo(repo, { action: 'push', branch: head.branch, remote: upstream.remote, target: upstream.branch });
   };
 
   const pushTo = (repo: Repo) => {
@@ -236,5 +243,5 @@ export function syncCommands(host: Host, viewId: string, actions: Actions, isMul
     });
   };
 
-  return { destination, attempt, run, push, pull, pushTo };
+  return { destination, attempt, run, push, pull, pushTo, forcePush };
 }

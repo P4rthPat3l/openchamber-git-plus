@@ -159,10 +159,14 @@ export const resolveRequest = z.discriminatedUnion('choice', [
 export const sessionRequest = z.object({ repo: folder, prompt: z.string().min(1).max(16_000) });
 export const logRequest = z.object({
   repo: folder,
-  /** What is checked out, every local and remote branch, or one ref by its full name. */
-  scope: z.union([z.enum(['head', 'all']), z.object({ ref: refName })]),
+  /** What is checked out, every local and remote branch, one ref by its full name, or HEAD since it left `base`. */
+  scope: z.union([z.enum(['head', 'all', 'since']), z.object({ ref: refName })]),
+  /** The base of the since scope. Without it, the Compare default base. */
+  base: refName.optional(),
   /** The `tips` of the first page. */
   tips: z.array(oid).optional(),
+  /** The merge base of an earlier page of the since scope. */
+  from: oid.optional(),
   /** The commits already loaded. */
   skip: z.number().int().min(0),
   /** Part of the message or author, or the start of a hash. */
@@ -253,7 +257,11 @@ export const integrateRequest = z.discriminatedUnion('action', [
   z.object({ repo: folder, jobId, ...seen, ...source, oid, action: z.literal('rebase'), autostash: z.boolean().optional() }),
 ]);
 export const pickRequest = z.object({ repo: folder, jobId, ...seen, action: z.enum(['cherry-pick', 'revert']), oid });
-export const cleanupPreviewRequest = z.object({ repo: folder, oid });
+export const cleanupPreviewRequest = z.union([
+  z.object({ repo: folder, oid }),
+  /** Without `oid`, every commit since the base. */
+  z.object({ repo: folder, base: refName.optional() }),
+]);
 const message = z.string().trim().min(1).refine((text) => !text.includes('\0'), { message: 'must not contain a NUL byte' });
 /** Rewrites the newest commits of the branch. */
 export const cleanupRequest = z.object({
@@ -266,8 +274,9 @@ export const cleanupRequest = z.object({
     .array(
       z.discriminatedUnion('action', [
         z.object({ oid, action: z.enum(['keep', 'drop']) }),
-        /** For a squash, the message of the commit it makes. The last one of several counts. */
-        z.object({ oid, action: z.enum(['reword', 'squash']), message }),
+        z.object({ oid, action: z.literal('reword'), message }),
+        /** A message of a squash applies to its whole group. Missing keeps the group's message. */
+        z.object({ oid, action: z.literal('squash'), message: message.optional() }),
       ]),
     )
     .min(1)
@@ -296,7 +305,7 @@ export type CompareRequest = z.infer<typeof compareRequest>;
 export type CompareDiffRequest = z.infer<typeof compareDiffRequest>;
 export type ResetPreviewRequest = z.infer<typeof resetPreviewRequest>;
 export type ResetRequest = z.infer<typeof resetRequest>;
-export type CleanupPreviewRequest = z.infer<typeof cleanupPreviewRequest>;
+export type CleanupPreviewRequest = { repo: string; oid: string } | { repo: string; base?: string };
 export type CleanupRequest = z.infer<typeof cleanupRequest>;
 export type CleanupUndoRequest = z.infer<typeof cleanupUndoRequest>;
 export type PickRequest = z.infer<typeof pickRequest>;
@@ -412,6 +421,12 @@ export type LogAnswer = {
   isCapped: boolean;
   /** In the history of one file, its name now. */
   path?: string;
+  /** In the since scope, the full base ref, or null when the repository has no base. Absent without HEAD. */
+  base?: string | null;
+  /** In the since scope, the merge base, or null when the base shares no history. */
+  from?: string | null;
+  /** In the since scope, every commit on the branch since the base, before filters. On the first page only. */
+  branchTotal?: number;
 };
 export type BlameCommit = {
   /** Null for lines that are not committed. */
@@ -515,7 +530,7 @@ export type Operation = {
   isMessageFixed?: true;
 };
 
-/** What can be edited, from HEAD down to the commit that was picked. */
+/** What can be edited, from HEAD down to the commit that was picked, or every commit since the base. */
 export type CleanupPreview = {
   branch: string;
   head: string;
@@ -525,6 +540,11 @@ export type CleanupPreview = {
   keptBy: string[];
   /** Commit signing is on, or one of these is signed. Rewritten commits are not. */
   hasSigning: boolean;
+  /** How many commits of the list a remote branch already holds. */
+  pushed: number;
+  /** A branch squash preview: the base compared with, and where the branch left it. */
+  base?: string;
+  from?: string;
 };
 export type IntegratePreview = {
   /** The commit of the other branch. */

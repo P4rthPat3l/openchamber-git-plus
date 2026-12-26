@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { LogAnswer, LogRequest } from '../../contract.ts';
 import { post, toFailure, type Host } from '../service.ts';
 
-export type LogFilter = Pick<LogRequest, 'scope' | 'query' | 'author' | 'since' | 'file'>;
+export type LogFilter = Pick<LogRequest, 'scope' | 'base' | 'query' | 'author' | 'since' | 'file'>;
 type Log = LogAnswer & { isFiltered: boolean; version: string; key: string; fileKey: string };
 
 /** The commits read so far. `version` changes with whatever could change the history. */
@@ -23,7 +23,8 @@ export function useLog(host: Host, root: string, filter: LogFilter, version: str
     try {
       // A later page of a file's history goes by the name the first one found.
       const file = filter.file && loaded?.path ? { path: loaded.path } : filter.file;
-      const next = await post<LogAnswer>(host, '/log', { repo: root, ...filter, file, tips: loaded?.tips, skip: loaded?.commits.length ?? 0 });
+      const from = filter.scope === 'since' && !filter.file ? loaded?.from : undefined;
+      const next = await post<LogAnswer>(host, '/log', { repo: root, ...filter, file, tips: loaded?.tips, skip: loaded?.commits.length ?? 0, ...(from ? { from } : {}) });
       if (turn.current !== mine) return;
       const isFiltered = Boolean(filter.query || filter.author || filter.since);
       setLog(loaded ? { ...loaded, commits: [...loaded.commits, ...next.commits], isDone: next.isDone } : { ...next, isFiltered, version, key, fileKey });

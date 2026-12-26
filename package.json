@@ -4,7 +4,7 @@
   "description": "A VS Code style Git client for OpenChamber.",
   "type": "module",
   "license": "MIT",
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.5.0",
   "openchamber": {
     "apiVersion": 1,
     "engines": {
