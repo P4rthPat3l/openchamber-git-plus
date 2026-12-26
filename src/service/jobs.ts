@@ -15,7 +15,7 @@ const DRAIN_MS = 500;
 type Result = { isDone: boolean; isCut?: boolean; stdout: string; output: string };
 /** Runs Git without a time limit, in a way that cancelling the job stops. */
 export type Run = (args: string[], input?: string, env?: NodeJS.ProcessEnv) => Promise<Result>;
-export type Outcome = Pick<Job, 'committed' | 'result' | 'update' | 'error'>;
+export type Outcome = Pick<Job, 'committed' | 'result' | 'update' | 'newBranch' | 'error'>;
 type Running = { job: Job; child?: ChildProcess; isAtWork: boolean };
 
 // The latest job of each repository.
@@ -51,7 +51,12 @@ export function startJob(
       try {
         const outcome = await work((args, input, env) => run(root, running, args, input, env));
         // A command that finished just before it was cancelled still did its work.
-        if (outcome.error && isCancelled(job)) return;
+        if (outcome.error && isCancelled(job)) {
+          // What remains is worth reporting even though the job stays cancelled and its error is dropped.
+          if (outcome.committed) job.committed = outcome.committed;
+          if (outcome.newBranch) job.newBranch = outcome.newBranch;
+          return;
+        }
         Object.assign(job, outcome, { status: outcome.error ? 'failed' : 'done' });
       } catch (error) {
         job.status = 'failed';

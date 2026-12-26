@@ -102,7 +102,7 @@ export function useActions(
   };
 
   /** Starts a job and waits for it, showing it meanwhile. Call it inside `write`. */
-  const runJob = async <Request extends { repo: string }>(path: '/commit' | '/sync' | '/operation' | '/pick' | '/integrate' | '/cleanup', kind: Job['kind'], request: Request) => {
+  const runJob = async <Request extends { repo: string }>(path: '/commit' | '/new-branch' | '/sync' | '/operation' | '/pick' | '/integrate' | '/cleanup', kind: Job['kind'], request: Request) => {
     const id = randomId();
     const branch = 'branch' in request && typeof request.branch === 'string' ? request.branch : undefined;
     setStarted({ folder, root: request.repo, id, kind, ...(branch ? { branch } : {}) });

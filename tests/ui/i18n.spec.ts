@@ -1,5 +1,5 @@
 import { git, repository, write } from '../service/harness.ts';
-import { expect, open, test } from './fixtures.ts';
+import { commitMenu, expect, open, test, withRemote } from './fixtures.ts';
 
 function changedRepository(): string {
   const repo = repository({ 'a.txt': 'a\n' });
@@ -75,4 +75,43 @@ test('the since controls and squash dialog stay in an Arabic frame', async ({ pa
   const box = await dialog.boundingBox();
   expect(box && box.x).toBeGreaterThanOrEqual(-1);
   expect(box && box.x + box.width).toBeLessThanOrEqual(627);
+});
+
+test('the new-branch menu item and result toast stay in an Arabic frame', async ({ page }) => {
+  await page.setViewportSize({ width: 626, height: 800 });
+  const { repo } = withRemote();
+  write(repo, 'a.txt', 'changed\n');
+  git(repo, 'add', 'a.txt');
+  await open(page, repo, '&locale=ar');
+  await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
+  await expect(page.getByTestId('changes-file-row-staged-a.txt')).toBeVisible();
+
+  await page.getByTestId('commit-menu').click();
+  const item = page.getByTestId('commit-menu-new-branch-button');
+  await expect(item).toContainText('إيداع على فرع جديد');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+  const itemBox = await item.boundingBox();
+  expect(itemBox && itemBox.x).toBeGreaterThanOrEqual(-1);
+  expect(itemBox && itemBox.x + itemBox.width).toBeLessThanOrEqual(627);
+  await page.keyboard.press('Escape');
+
+  const amend = page.getByTestId('commit-amend-checkbox');
+  await amend.click();
+  await expect(amend).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('commit-menu').click();
+  await expect(item).toBeDisabled();
+  await expect(item).toContainText('أوقف تعديل الالتزام الأخير');
+  await page.keyboard.press('Escape');
+  await amend.click();
+  await expect(amend).toHaveAttribute('aria-checked', 'false');
+
+  await page.evaluate(() => (window.harness.generated = 'feat: arabic check'));
+  await commitMenu(page, 'commit-menu-new-branch-button');
+  const toast = page.getByTestId('new-branch-toast');
+  await expect(toast).toContainText('تم الإيداع على feat/arabic-check والدفع إلى origin. عدت إلى main.');
+  await expect(toast).not.toContainText('Committed on');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+  const toastBox = await toast.boundingBox();
+  expect(toastBox && toastBox.x).toBeGreaterThanOrEqual(-1);
+  expect(toastBox && toastBox.x + toastBox.width).toBeLessThanOrEqual(627);
 });

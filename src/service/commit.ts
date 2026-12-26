@@ -7,7 +7,7 @@ const MAX_FILE_DIFF = 60_000;
 // Of all files together, so that the answer stays under the host's 8,000,000 bytes.
 const MAX_DIFFS = 2_000_000;
 
-async function headOid(root: string): Promise<string | null> {
+export async function headOid(root: string): Promise<string | null> {
   const { code, stdout } = await runGit(root, ['rev-parse', '--verify', '--quiet', 'HEAD']);
   return code === 0 ? stdout.toString('utf8').trim() : null;
 }

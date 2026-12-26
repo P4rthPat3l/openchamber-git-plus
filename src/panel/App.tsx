@@ -46,7 +46,7 @@ import { ShortcutList } from './Shortcuts.tsx';
 import { StashList, type StashPick } from './StashList.tsx';
 import { Failure, NoRepository, StaleNote } from './States.tsx';
 import { syncCommands } from './sync.ts';
-import { Toasts } from './Toasts.tsx';
+import { Toasts, type BranchNotice } from './Toasts.tsx';
 import { ViewTabs, type ViewName } from './ViewTabs.tsx';
 
 // Above this many files the list opens as a tree and shows its filter.
@@ -149,6 +149,9 @@ export function App({ host }: { host: Host }) {
 
   // A chosen worktree lasts until the chat's folder changes.
   const folder = worktree && worktree.of === hostFolder ? worktree.path : (hostFolder ?? null);
+  // The result toast of Commit on a new branch belongs to the folder it ran in.
+  const [branchNotice, setBranchNotice] = useState<{ folder: string | null; notice: BranchNotice } | null>(null);
+  useEffect(() => setBranchNotice(null), [folder]);
   // The question belongs to the folder it was asked about.
   const isAsking = nested !== undefined && nested.folder === folder;
   const { ref: appRef, isVisible } = useIsVisible();
@@ -901,6 +904,7 @@ export function App({ host }: { host: Host }) {
                 height={layout.commitHeight}
                 onHeight={(commitHeight) => changeLayout({ commitHeight })}
                 isHidden={view !== 'changes'}
+                onNotice={(notice) => setBranchNotice({ folder, notice })}
               />
             </div>
           ) : null}
@@ -1005,7 +1009,16 @@ export function App({ host }: { host: Host }) {
           />
         ) : null}
 
-        <Toasts key={folder} host={host} repos={repos} isMulti={isMulti} actions={actions} isBusy={isBusy} />
+        <Toasts
+          key={folder}
+          host={host}
+          repos={repos}
+          isMulti={isMulti}
+          actions={actions}
+          isBusy={isBusy}
+          notice={branchNotice?.folder === folder ? branchNotice.notice : null}
+          onDismissNotice={() => setBranchNotice(null)}
+        />
 
         {actions.question ? (
           <Dialog key={actions.question.id} {...actions.question} onCancel={() => actions.question && actions.dismiss(actions.question.id)} />

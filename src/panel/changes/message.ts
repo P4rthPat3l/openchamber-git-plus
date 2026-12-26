@@ -54,6 +54,27 @@ async function chooseFiles(host: Host, files: StagedFile[], list: string): Promi
   return read.slice(0, MAX_READ);
 }
 
+/** Derives the branch name of a new-branch commit from its message title. */
+export function branchNameFromMessage(message: string): string {
+  const title = message.split(/\r?\n/).find((line) => line.trim() !== '')?.trim() ?? '';
+  const match = /^([A-Za-z][A-Za-z0-9-]*)(?:\(([^)]*)\))?:\s*(.+)$/.exec(title);
+  const type = (match?.[1] ?? 'work').toLowerCase().slice(0, 20).replace(/-+$/, '') || 'work';
+  const source = match ? [match[2] ?? '', match[3] ?? ''].join(' ') : title;
+  const slug = source
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '-')
+    .replace(/^-+|-+$/g, '');
+  const room = Math.max(1, 60 - type.length - 1);
+  let description = slug;
+  if (description.length > room) {
+    description = description.slice(0, room);
+    const cut = description.lastIndexOf('-');
+    if (cut > 0) description = description.slice(0, cut);
+  }
+  description = description.replace(/-+$/, '') || 'change';
+  return `${type}/${description}`;
+}
+
 /** Gives each diff an equal part of the room, and what a short one leaves over to the longer ones. */
 function shareRoom(files: StagedFile[]): string {
   let room = MAX_DIFFS;

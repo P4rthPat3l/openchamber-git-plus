@@ -1,18 +1,20 @@
 import { RiAiGenerate2Line, RiArrowDownSLine, RiArrowUpSLine, RiCloseLine, RiGitCommitLine, RiLoader4Line } from '@remixicon/react';
-import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import type { HeadAnswer, Operation, RepoState } from '../../contract.ts';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import type { BranchesAnswer, HeadAnswer, Job, Operation, RepoState } from '../../contract.ts';
 import { fileCountLabel, pathsOf, type Actions, type Target } from '../actions.ts';
 import { blockedBy, finishKey } from '../commands.ts';
 import type { Conflicts } from '../conflicts/commands.ts';
 import { inConflict } from '../conflicts/labels.ts';
 import { ContextMenu, type MenuAt, type MenuItem } from '../ContextMenu.tsx';
+import { output, signInHelp } from '../details.tsx';
 import { t } from '../i18n.ts';
 import { Checkbox, CopyButton, IconButton, TextButton } from '../kit.tsx';
 import { lostMessage } from '../jobs.ts';
 import { Resizer } from '../Resizer.tsx';
 import { post, postPaths, toFailure, type Host } from '../service.ts';
-import type { PushAction, Sync } from '../sync.ts';
-import { generateMessage } from './message.ts';
+import { quote, type PushAction, type Sync } from '../sync.ts';
+import type { BranchNotice } from '../Toasts.tsx';
+import { branchNameFromMessage, generateMessage } from './message.ts';
 import type { Repo } from './rows.ts';
 
 type Failure = { repo: Repo; name: string; text: string; output: string };
@@ -36,8 +38,10 @@ export function CommitBox(props: {
   onHeight: (height: number | null) => void;
   /** Another view covers it, where it cannot be measured. */
   isHidden: boolean;
+  /** The result toast of Commit on a new branch, owned by App. */
+  onNotice: (notice: BranchNotice) => void;
 }) {
-  const { host, repos, shown, isBusy, actions, draft, setDraft, sync, height: storedHeight, onHeight } = props;
+  const { host, repos, shown, isBusy, actions, draft, setDraft, sync, height: storedHeight, onHeight, onNotice } = props;
   const [amending, setAmend] = useState<Amend>();
   const [isReadingHead, setReadingHead] = useState(false);
   const [isSkippingHooks, setSkippingHooks] = useState(false);
@@ -45,6 +49,7 @@ export function CommitBox(props: {
   const [edited, setEdited] = useState<{ id: string; text: string }>();
   const [failures, setFailures] = useState<Failure[]>([]);
   const [isGenerating, setGenerating] = useState(false);
+  const [isNewBranchFlow, setNewBranchFlow] = useState(false);
   const [isFormFocused, setFormFocused] = useState(false);
   const [collapse, setCollapse] = useState<'auto' | 'open' | 'collapsed'>('auto');
   const [draggedHeight, setDraggedHeight] = useState<number>();
@@ -56,6 +61,13 @@ export function CommitBox(props: {
   const expandButton = useRef<HTMLButtonElement>(null);
   const focusAfterCollapse = useRef(false);
   const focusAfterExpand = useRef(false);
+  const isOpen = useRef(true);
+  useEffect(() => {
+    isOpen.current = true;
+    return () => {
+      isOpen.current = false;
+    };
+  }, []);
   // With one repository the box finishes what is stopped. With several, each banner does that.
   const [first] = repos;
   const stopped = props.isSingle ? first?.state.operation : null;
@@ -78,14 +90,17 @@ export function CommitBox(props: {
   const stagedCount = withStaged.reduce((sum, { state }) => sum + state.staged.length, 0);
   // Amending only needs the message. Otherwise something has to be staged, or be there to stage.
   const stageable = withStaged.length === 0 ? shown.filter((target) => ![...conflicted, ...open].some(({ state }) => state.root === target.root)) : [];
-  const isAble = !isBusy && !isGenerating;
+  const isAble = !isBusy && !isGenerating && !isNewBranchFlow;
   const canFinish = isAble && conflicted.length === 0 && operation?.canContinue === true && (operation.message === null || message.trim() !== '');
   const canCommit = operation
     ? canFinish
     : isAble && message.trim() !== '' && (amend ? conflicted.length === 0 : ready.length > 0 || stageable.length > 0);
+  const isCommitBoxJob = (kind: Job['kind']) => kind === 'commit' || kind === 'new-branch';
   const job =
-    (actions.job?.kind === 'commit' ? actions.job : undefined) ??
-    repos.flatMap(({ state }) => (state.job?.status === 'running' && state.job.kind === 'commit' ? [{ root: state.root, id: state.job.id }] : []))[0];
+    (actions.job && isCommitBoxJob(actions.job.kind) ? actions.job : undefined) ??
+    repos.flatMap(({ state }) =>
+      state.job?.status === 'running' && isCommitBoxJob(state.job.kind) ? [{ root: state.root, id: state.job.id }] : [],
+    )[0];
 
   let hint = stagedCount === 0 ? t('commit.nothingStaged') : props.isSingle ? t('commit.staged', { count: stagedCount }) : t(withStaged.length === 1 ? 'commit.stagedInRepo' : 'commit.stagedInRepos', { files: fileCountLabel(stagedCount), repos: withStaged.length });
   const conflictedNames = conflicted.map(({ name }) => name).join(', ');
@@ -100,7 +115,7 @@ export function CommitBox(props: {
 
   const title = operation ? t(finishKey(operation.kind)) : t('commit.title');
   const isIdle =
-    !repos.some(({ state }) => state.operation !== null) && !amend && conflicted.length === 0 && failures.length === 0 && job === undefined && !isGenerating;
+    !repos.some(({ state }) => state.operation !== null) && !amend && conflicted.length === 0 && failures.length === 0 && job === undefined && !isGenerating && !isNewBranchFlow;
   if (prevStaged.current === null) prevStaged.current = stagedCount;
   else if (prevStaged.current !== stagedCount) {
     const previous = prevStaged.current;
@@ -267,15 +282,230 @@ export function CommitBox(props: {
     setReadingHead(false);
   };
 
+  const askReturnFailure = (job: Job, info: { repo: Repo; base: string; remote: string; branch: string }) => {
+    const result = job.newBranch;
+    const branch = job.branch ?? info.branch;
+    const base = result?.base ?? info.base;
+    const remote = result?.remote ?? info.remote;
+    const url = result?.pullRequestUrl;
+    actions.ask({
+      testId: 'new-branch-return-error-dialog',
+      title: t('commit.newBranch.returnFailedTitle', { base }),
+      body: t('commit.newBranch.returnFailedBody', { branch, remote }),
+      details: output(result?.returnOutput ?? job.error?.output ?? ''),
+      confirmLabel: t('common.close'),
+      hideCancel: true,
+      onConfirm: () => {},
+      ...(url
+        ? {
+            other: {
+              label: t('commit.newBranch.openPr'),
+              onPick: () =>
+                void host.openUrl(url).catch((error) => actions.report('open the pull request', toFailure(error))),
+            },
+          }
+        : {}),
+    });
+  };
+
+  const askPushFailure = (job: Job, info: { repo: Repo; base: string; remote: string; branch: string }) => {
+    const result = job.newBranch;
+    const error: NonNullable<Job['error']> = job.error ?? { code: 'GIT_FAILED', message: t('commit.gitDidNotSay'), output: '' };
+    const branch = job.branch ?? info.branch;
+    const base = result?.base ?? info.base;
+    const remote = result?.remote ?? info.remote;
+    const isReturned = result?.isReturned ?? true;
+    const command = `git -C ${quote(info.repo.state.root)} push -u ${remote} ${branch}`;
+    actions.ask({
+      testId: 'new-branch-push-error-dialog',
+      title: t('commit.newBranch.pushFailedTitle', { branch }),
+      body: t(isReturned ? 'commit.newBranch.pushFailedBack' : 'commit.newBranch.pushFailedStayed', { branch, remote, base }),
+      details: (
+        <>
+          {error.code === 'AUTH' ? signInHelp(command, error.output) : output(error.output)}
+          {result?.isReturned === false && result.returnOutput ? output(result.returnOutput) : null}
+        </>
+      ),
+      confirmLabel: error.code === 'AUTH' ? t('sync.copyCommand') : t('commit.copyOutput'),
+      // The host refuses more than 32,000 characters.
+      onConfirm: () => void actions.copy(error.code === 'AUTH' ? command : `${error.message}\n${error.output}`.slice(-32_000)),
+    });
+  };
+
+  const handleNewBranchJob = (job: Job, info: { repo: Repo; base: string; remote: string; branch: string }) => {
+    const result = job.newBranch;
+    const branch = job.branch ?? info.branch;
+    const base = result?.base ?? info.base;
+    const remote = result?.remote ?? info.remote;
+    const committed = job.committed;
+    if (committed) setDraft('');
+    if (!isOpen.current) return;
+    if (committed) setSkippingHooks(false);
+    const cancelled = job.isCancelled === true;
+    if (cancelled && !committed) {
+      void host.toast({ kind: 'info', message: t('commit.newBranch.cancelledNoCommit') });
+      return;
+    }
+    if (result?.isPushed && result.isReturned === false) {
+      askReturnFailure(job, info);
+      return;
+    }
+    if (result?.isPushed && result.isReturned) {
+      onNotice({
+        key: 'commit.newBranch.success',
+        params: { branch, remote, base },
+        ...(result.pullRequestUrl ? { url: result.pullRequestUrl } : {}),
+      });
+      return;
+    }
+    if (cancelled) {
+      const stayed = result?.isReturned === false;
+      const key = result?.isPushInterrupted
+        ? stayed
+          ? 'commit.newBranch.cancelledPushStayed'
+          : 'commit.newBranch.cancelledPush'
+        : stayed
+          ? 'commit.newBranch.cancelledCommitStayed'
+          : 'commit.newBranch.cancelledCommit';
+      onNotice({ key, params: { branch, remote, base } });
+      return;
+    }
+    if (!committed) {
+      setFailures([
+        {
+          repo: info.repo,
+          name: info.repo.name,
+          text: t('commit.failed', { where: '', reason: job.error?.message ?? t('commit.gitDidNotSay') }),
+          output: job.error?.output ?? '',
+        },
+      ]);
+      return;
+    }
+    if (result?.isPushed === false || result === undefined) {
+      askPushFailure(job, info);
+      return;
+    }
+    askReturnFailure(job, info);
+  };
+
+  const startNewBranch = async (repo: Repo, remote: string) => {
+    const root = repo.state.root;
+    const base = repo.state.head.branch;
+    const head = repo.state.head.oid;
+    if (!base || !head) return;
+    setNewBranchFlow(true);
+    setFailures([]);
+    try {
+      let text = message.trim();
+      if (!text) {
+        setGenerating(true);
+        try {
+          const generated = (await generateMessage(host, [repo])).trim();
+          if (!isOpen.current) return;
+          if (!generated) {
+            await host.toast({ kind: 'error', message: t('commit.newBranch.emptyMessage') });
+            return;
+          }
+          text = generated;
+          setMessage(generated);
+        } catch (error) {
+          if (!isOpen.current) return;
+          await host.toast({ kind: 'error', message: t('toast.couldNotGenerate', { message: toFailure(error).message }) });
+          return;
+        } finally {
+          if (isOpen.current) setGenerating(false);
+        }
+      }
+      if (!isOpen.current) return;
+      const branch = branchNameFromMessage(text);
+      let branches: BranchesAnswer;
+      try {
+        branches = await post<BranchesAnswer>(host, '/branches', { repo: root });
+      } catch (error) {
+        if (!isOpen.current) return;
+        await actions.report('read the branches', toFailure(error));
+        return;
+      }
+      if (!isOpen.current) return;
+      if (branches.local.some((entry) => entry.name === branch)) {
+        await host.toast({ kind: 'error', message: t('commit.newBranch.exists', { branch }) });
+        return;
+      }
+      const noVerify = isSkippingHooks;
+      await actions.write(t('commit.newBranch.action'), async () => {
+        const job = await actions.runJob('/new-branch', 'new-branch', {
+          repo: root,
+          base,
+          expectedHead: head,
+          branch,
+          remote,
+          message: text.trim(),
+          noVerify,
+        });
+        handleNewBranchJob(job, { repo, base, remote, branch });
+      });
+    } finally {
+      if (isOpen.current) setNewBranchFlow(false);
+    }
+  };
+
+  const chooseNewBranchRemote = (repo: Repo, then: (remote: string) => void) => {
+    const { upstream, remotes } = repo.state;
+    if (upstream) return then(upstream.remote);
+    const [first, second] = remotes;
+    if (first === undefined) return sync.addRemote(repo, then);
+    if (second === undefined) return then(first);
+    const preferred = remotes.includes('origin') ? 'origin' : first;
+    actions.ask({
+      testId: 'new-branch-remote-dialog',
+      title: t('commit.newBranch.remoteTitle'),
+      body: t('commit.newBranch.remoteBody'),
+      fields: [{ id: 'remote', label: t('common.remote'), value: preferred, options: remotes }],
+      confirmLabel: t('commit.newBranch.remoteConfirm'),
+      onConfirm: ({ remote = preferred }) => then(remote),
+    });
+  };
+
+  const openNewBranch = () => {
+    if (!props.isSingle) return;
+    const repo = repos[0];
+    if (!repo || !isAble || operation || amend || conflicted.length > 0 || withStaged.length === 0) return;
+    if (!repo.state.head.branch || !repo.state.head.oid) return;
+    chooseNewBranchRemote(repo, (remote) => void startNewBranch(repo, remote));
+  };
+
   const canAmend = props.isSingle && repos[0]?.state.head.oid != null;
   const committing = ready.length > 0 ? ready : repos.filter(({ state }) => stageable.some(({ root }) => root === state.root));
   // Pushing needs a branch, and waits while an operation is open.
   const canPush = canCommit && !amend && committing.every(({ state }) => state.head.branch !== null && state.operation === null);
   // A step without a message goes on through Git itself, which cannot skip hooks. A conflict cannot be committed yet.
   const canSkipHooks = !operation || (operation.message !== null && conflicted.length === 0);
+  let newBranchHint: string | undefined;
+  if (props.isSingle) {
+    if (!isAble || job !== undefined) newBranchHint = t('commit.newBranch.hintBusy');
+    else if (first?.state.head.branch === null) newBranchHint = t('commit.newBranch.hintBranch');
+    else if (first?.state.head.oid === null || first === undefined) newBranchHint = t('commit.newBranch.hintFirstCommit');
+    else if (conflicted.length > 0) newBranchHint = t('commit.resolveConflicts');
+    else if (withStaged.length === 0) newBranchHint = t('commit.nothingStaged');
+    else if (amend) newBranchHint = t('commit.newBranch.hintAmend');
+  }
   const options: MenuItem[] = operation
     ? []
-    : [{ id: 'push', testId: 'commit-menu-push-button', label: t('commit.commitAndPush'), isDisabled: !canPush, onPick: () => run(true) }];
+    : [
+        { id: 'push', testId: 'commit-menu-push-button', label: t('commit.commitAndPush'), isDisabled: !canPush, onPick: () => run(true) },
+        ...(props.isSingle
+          ? [
+              {
+                id: 'new-branch',
+                testId: 'commit-menu-new-branch-button',
+                label: t('commit.newBranch'),
+                hint: newBranchHint,
+                isDisabled: newBranchHint !== undefined,
+                onPick: () => openNewBranch(),
+              },
+            ]
+          : []),
+      ];
   const sized: CSSProperties & { '--commit-height'?: string } = height === null ? {} : { '--commit-height': `${height}px` };
 
   if (isCollapsed) {
@@ -377,12 +607,12 @@ export function CommitBox(props: {
                 testId="commit-amend-checkbox"
                 label={t('commit.amend')}
                 checked={amend !== undefined}
-                disabled={isBusy || isGenerating}
+                disabled={isBusy || isGenerating || isNewBranchFlow}
                 onChange={(isChecked) => (isChecked ? void startAmend() : setAmend(undefined))}
               />
             ) : null}
             {canSkipHooks ? (
-              <Checkbox testId="commit-skip-hooks-checkbox" label={t('commit.skipHooks')} checked={isSkippingHooks} disabled={isBusy} onChange={setSkippingHooks} />
+              <Checkbox testId="commit-skip-hooks-checkbox" label={t('commit.skipHooks')} checked={isSkippingHooks} disabled={isBusy || isNewBranchFlow} onChange={setSkippingHooks} />
             ) : null}
           </div>
           <textarea
@@ -393,7 +623,7 @@ export function CommitBox(props: {
             placeholder={operation?.message === null ? t('commit.message.fixedPlaceholder') : t('commit.message.placeholder')}
             rows={1}
             value={message}
-            readOnly={isReadingHead || isGenerating || job !== undefined || operation?.message === null || operation?.isMessageFixed}
+            readOnly={isReadingHead || isGenerating || isNewBranchFlow || job !== undefined || operation?.message === null || operation?.isMessageFixed}
             title={operation?.isMessageFixed ? t('commit.message.fixedTitle') : undefined}
             onChange={(event) => setMessage(event.target.value)}
             onKeyDown={(event) => {
@@ -406,7 +636,7 @@ export function CommitBox(props: {
             <TextButton
               testId="commit-generate-button"
               label={t('commit.generateLabel')}
-              disabled={isBusy || isGenerating || withStaged.length === 0 || operation?.message === null || operation?.isMessageFixed}
+              disabled={isBusy || isGenerating || isNewBranchFlow || withStaged.length === 0 || operation?.message === null || operation?.isMessageFixed}
               onClick={askToGenerate}
             >
               {isGenerating ? <RiLoader4Line className="spin" /> : <RiAiGenerate2Line className="generate-icon" />}

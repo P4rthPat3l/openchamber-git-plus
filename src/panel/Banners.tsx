@@ -154,7 +154,7 @@ export function Banners(props: {
 
 /** The job the header shows. A commit shows in the commit box instead, where that is in view. */
 export function runningJob(jobs: RunningJob[], hasCommitBox: boolean) {
-  return jobs.find(({ kind }) => !hasCommitBox || kind !== 'commit');
+  return jobs.find(({ kind }) => !hasCommitBox || (kind !== 'commit' && kind !== 'new-branch'));
 }
 
 /** The running job, with a way to stop it. It takes the place of the counts in the header, so that nothing below moves. */

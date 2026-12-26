@@ -5708,6 +5708,16 @@ var commitRequest = object({
 });
 var refName = string2().min(1);
 var jobId = string2().min(1);
+var newBranchRequest = object({
+  repo: folder,
+  jobId,
+  base: refName,
+  expectedHead: oid,
+  branch: refName,
+  remote: refName,
+  message: string2().trim().min(1),
+  noVerify: boolean2()
+});
 var syncRequest = discriminatedUnion("action", [
   object({ repo: folder, jobId, action: literal("fetch") }),
   object({ repo: folder, jobId, action: literal("unshallow") }),
@@ -6050,8 +6060,13 @@ function startJob(root, { jobId, kind, branch }, prepare) {
       resolve(job);
       try {
         const outcome = await work((args, input, env) => run(root, running, args, input, env));
-        if (outcome.error && isCancelled(job))
+        if (outcome.error && isCancelled(job)) {
+          if (outcome.committed)
+            job.committed = outcome.committed;
+          if (outcome.newBranch)
+            job.newBranch = outcome.newBranch;
           return;
+        }
         Object.assign(job, outcome, { status: outcome.error ? "failed" : "done" });
       } catch (error) {
         job.status = "failed";
@@ -9525,6 +9540,155 @@ function startIntegrate(root, request) {
     return (run) => runToStop(root, run, ["merge", "--no-edit", ...request.noFf ? ["--no-ff"] : [], source]);
   });
 }
+
+// src/service/new-branch.ts
+async function refOid(root, ref) {
+  const { code, stdout } = await runGit(root, ["rev-parse", "--verify", "--quiet", ref]);
+  return code === 0 ? stdout.toString("utf8").trim() : null;
+}
+function errorOutput(error) {
+  if (error instanceof ServiceError)
+    return error.output?.trim() || error.message;
+  return error instanceof Error ? error.message : String(error);
+}
+async function removeEmptyBranch(root, base, branch, startOid) {
+  if (await refOid(root, `refs/heads/${branch}`) !== startOid)
+    return "";
+  if ((await readStatus(root)).branch === branch) {
+    try {
+      await gitToEnd(root, ["switch", "--no-overwrite-ignore", base]);
+    } catch (error) {
+      if ((await readStatus(root)).branch !== base)
+        return errorOutput(error);
+    }
+  }
+  if ((await readStatus(root)).branch === branch)
+    return `could not switch back to ${base}`;
+  try {
+    await gitToEnd(root, ["branch", "-D", branch]);
+    return "";
+  } catch (error) {
+    return errorOutput(error);
+  }
+}
+async function returnToBase(root, base, branch) {
+  const before = await readStatus(root);
+  if (before.branch === base)
+    return { isReturned: true };
+  if (before.branch !== branch)
+    return { isReturned: false, returnOutput: `${before.branch ?? "HEAD"} is checked out instead of ${branch}` };
+  try {
+    await gitToEnd(root, ["switch", "--no-overwrite-ignore", base]);
+  } catch (error) {
+    if ((await readStatus(root)).branch === base)
+      return { isReturned: true };
+    return { isReturned: false, returnOutput: errorOutput(error) };
+  }
+  return { isReturned: true };
+}
+function pushError(output) {
+  return { code: AUTH_FAILED.test(output) ? "AUTH" : "GIT_FAILED", message: "git push failed", output };
+}
+function trimUrl(url) {
+  return url.replace(/[.,;:)\]}]+$/, "");
+}
+function pullRequestUrl(output) {
+  const lines = output.split(/\r?\n/).map((line) => line.replace(/^remote:\s?/, "").trim());
+  for (let index = 0;index < lines.length; index += 1) {
+    if (!/pull request|merge request/i.test(lines[index] ?? ""))
+      continue;
+    for (let next = index;next < Math.min(lines.length, index + 3); next += 1) {
+      const match = /https?:\/\/[^\s<>"']+/.exec(lines[next] ?? "");
+      if (match)
+        return trimUrl(match[0]);
+    }
+  }
+  for (const line of lines) {
+    const match = /https?:\/\/[^\s<>"']+/.exec(line);
+    if (match && /\/(?:pull\/new|merge_requests\/new|pull-requests\/new)(?:[/?#]|$)/.test(match[0]))
+      return trimUrl(match[0]);
+  }
+  return;
+}
+function startNewBranch(root, request) {
+  const { jobId, message, noVerify } = request;
+  return startJob(root, { jobId, kind: "new-branch", branch: request.branch }, async () => {
+    const base = await requireBranchName(root, request.base);
+    const branch = await requireBranchName(root, request.branch);
+    const remote = await requireRemote(root, request.remote);
+    await refuseDuringOperation(root);
+    const status = await readStatus(root);
+    if (status.branch !== base || status.oid !== request.expectedHead) {
+      throw new ServiceError("STALE", `${base} is no longer checked out at the commit shown`);
+    }
+    if (status.conflicted.length > 0) {
+      throw new ServiceError("CONFLICTED", `${status.conflicted[0]?.path ?? "a file"} is in conflict. Resolve it first`);
+    }
+    if (status.staged.length === 0)
+      throw new ServiceError("BAD_REQUEST", "there is nothing staged to commit");
+    if (await refOid(root, `refs/heads/${branch}`) !== null)
+      throw new ServiceError("BAD_REQUEST", `branch ${branch} already exists`);
+    const startOid = status.oid;
+    return async (run) => {
+      const created = await run(["switch", "--no-overwrite-ignore", "-c", branch, "--no-track"]);
+      if (!created.isDone) {
+        const rollback = /already exists/i.test(created.output) ? "" : await removeEmptyBranch(root, base, branch, startOid);
+        return {
+          error: { code: "GIT_FAILED", message: "git switch failed", output: [created.output, rollback].filter(Boolean).join(`
+`) }
+        };
+      }
+      const committed = await run(["commit", "-F", "-", ...noVerify ? ["--no-verify"] : []], message);
+      const after = await headOid(root);
+      if (after === null || after === startOid) {
+        const rollback = await removeEmptyBranch(root, base, branch, startOid);
+        return {
+          error: { code: "GIT_FAILED", message: "nothing was committed", output: [committed.output, rollback].filter(Boolean).join(`
+`) }
+        };
+      }
+      const isJobCancelled = () => latestJob(root)?.isCancelled === true;
+      let isPushed = false;
+      let isPushInterrupted = false;
+      let pushFailure;
+      let url;
+      if (!isJobCancelled()) {
+        await stopAutoFetch();
+        if (!isJobCancelled()) {
+          const pushed = await run(["push", "--porcelain", "-u", remote, `refs/heads/${branch}`]);
+          if (pushed.isDone) {
+            isPushed = true;
+            resumeAutoFetch(root);
+            url = pullRequestUrl(pushed.output);
+          } else if (isJobCancelled()) {
+            isPushInterrupted = true;
+          } else {
+            pushFailure = pushError(pushed.output);
+          }
+        }
+      }
+      const returned = await returnToBase(root, base, branch);
+      const newBranch = {
+        base,
+        remote,
+        isPushed,
+        isReturned: returned.isReturned,
+        ...isPushInterrupted ? { isPushInterrupted: true } : {},
+        ...returned.returnOutput ? { returnOutput: returned.returnOutput } : {},
+        ...url ? { pullRequestUrl: url } : {}
+      };
+      let error;
+      if (isJobCancelled() && !(isPushed && newBranch.isReturned)) {
+        error = { code: "GIT_FAILED", message: "cancelled", output: "" };
+      } else if (pushFailure) {
+        error = pushFailure;
+      } else if (!newBranch.isReturned) {
+        error = { code: "GIT_FAILED", message: `could not switch back to ${base}`, output: returned.returnOutput ?? "" };
+      }
+      return { committed: after, newBranch, ...error ? { error } : {} };
+    };
+  });
+}
 // node_modules/@openchamber/sdk/dist/scrollbar-style.js
 var GUEST_SCROLLING_ATTRIBUTE = "data-oc-scrolling";
 var GUEST_SCROLLBAR_CSS = `
@@ -9823,6 +9987,7 @@ var routes = new Map([
   ["/stash/files", (body) => inRepo(stashFilesRequest.parse(body), (root, { oid }) => readStashFiles(root, oid))],
   ["/stash/diff", (body) => inRepo(stashDiffRequest.parse(body), readStashDiff)],
   ["/commit", (body) => inRepo(commitRequest.parse(body), startCommit)],
+  ["/new-branch", (body) => inRepo(newBranchRequest.parse(body), startNewBranch)],
   ["/sync", (body) => inRepo(syncRequest.parse(body), startSync)],
   ["/pick", (body) => inRepo(pickRequest.parse(body), startPick)],
   ["/integrate", (body) => inRepo(integrateRequest.parse(body), startIntegrate)],

@@ -34,7 +34,7 @@ Select a file to see its diff. In the side by side view, `«` stages a block and
 | --- | --- |
 | Changes | Stage, unstage or discard files, blocks and single lines, and undo a discard of a block or lines |
 | Diffs | Unified or side by side, with syntax colours, and line wrapping. Blame shows who last changed each line. Side by side has a map of the changes on the scrollbar. Whitespace changes can be hidden, and Ctrl or Cmd plus F finds text. A changed picture shows its old and new version |
-| Commit | Fold the form while idle, amend the last commit or skip hooks with checkboxes, commit and push, or generate a message with your Small Model |
+| Commit | Fold the form while idle, amend the last commit or skip hooks with checkboxes, commit and push, or generate a message with your Small Model. Commit on a new branch generates a message when the box is empty, commits the staged files there, pushes the branch, returns to the base branch and opens the pull request link the push prints when there is one |
 | Sync | Fetch, on request or every 10 minutes, pull, push, publish, and force push after seeing which commits it replaces |
 | Branches | Search, create, rename, delete, switch, merge and rebase. The Compare tab shows everything your branch changes against another one |
 | Stashes | Stash everything or one file, then apply it and keep or delete the stash |
@@ -89,7 +89,8 @@ git config --global core.sshCommand C:/Windows/System32/OpenSSH/ssh.exe
 
 - A conflicted file over 5,000 lines cannot be settled conflict by conflict. Take one side, or edit the file and choose Mark resolved.
 - Commits can be edited only while they are on no remote branch, up to 100 at a time and not across a merge. Only the last commit can take in more changes, with Amend last commit. There is no splitting of a commit, tag management or Git LFS support.
-- Amend last commit is not offered when the open folder holds several repositories.
+- Amend last commit is not offered when the open folder holds several repositories. Commit on a new branch is offered only for one repository.
+- Git+ does not create pull requests. Commit on a new branch opens the link the remote printed when the push included one.
 - The phone app has no layout for Git+.
 - Git+ is in English only.
 - If a program outside Git+ is using the repository, an action can fail with a message about `index.lock`. Try it again when that program is done.

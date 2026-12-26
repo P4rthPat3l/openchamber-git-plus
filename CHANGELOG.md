@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Commit on a new branch is in the arrow beside Commit. It uses the message in the box, or generates one with your Small Model when it is empty, creates `type/short-description` from the commit title, commits the staged files, pushes the branch, and returns to the base branch.
+- Its toast names the branch and opens the pull request or merge request link the push output contained. It never creates a pull request itself.
+- A failed commit or cancelled commit removes the empty branch and keeps the staged changes. A failed push keeps the commit on the new branch and still returns to the base branch, with the command to copy when sign-in failed.
+
 ## 1.1.0
 
 - Changes stand on top and Staged changes below, each with its own scroll. Drag the divider to size them.

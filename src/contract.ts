@@ -61,6 +61,19 @@ export const commitRequest = z.object({
 });
 const refName = z.string().min(1);
 const jobId = z.string().min(1);
+/** Commit the staged files on a new branch, push it and return to the base branch. */
+export const newBranchRequest = z.object({
+  repo: folder,
+  jobId,
+  /** The branch and commit the panel showed, so a moved repository is refused. */
+  base: refName,
+  expectedHead: oid,
+  branch: refName,
+  remote: refName,
+  message: z.string().trim().min(1),
+  noVerify: z.boolean(),
+});
+export type NewBranchRequest = z.infer<typeof newBranchRequest>;
 /**
  * The commands that talk to a remote. Each one is a job. They name the branch or commit the user saw, because
  * a terminal or an agent can check out another one in the meantime.
@@ -347,12 +360,27 @@ export type FileEntry = {
   fingerprint: string;
 };
 
+export type NewBranchResult = {
+  base: string;
+  remote: string;
+  /** The push finished successfully. */
+  isPushed: boolean;
+  /** The base branch is checked out again. */
+  isReturned: boolean;
+  /** Cancel stopped the push; it may or may not have reached the remote. */
+  isPushInterrupted?: true;
+  /** Git's answer when switching back to the base branch failed. */
+  returnOutput?: string;
+  /** A create-pull-request or create-merge-request link printed by the push. */
+  pullRequestUrl?: string;
+};
+
 /** A command that can outlast the host's 20 second request limit. `/state` reports the latest one. */
 export type Job = {
   id: string;
-  kind: 'commit' | SyncRequest['action'] | OperationRequest['action'] | PickRequest['action'] | IntegrateRequest['action'] | 'cleanup';
+  kind: 'commit' | 'new-branch' | SyncRequest['action'] | OperationRequest['action'] | PickRequest['action'] | IntegrateRequest['action'] | 'cleanup';
   status: 'running' | 'done' | 'failed' | 'cancelled';
-  /** The branch an `update` job is updating, so the header can name it while it runs. */
+  /** The branch a `new-branch` or `update` job names, so the header can name it while it runs. */
   branch?: string;
   /** The new commit, once it exists. */
   committed?: string;
@@ -362,6 +390,8 @@ export type Job = {
   result?: { oid: string; remoteOid: string; commits: CommitLine[]; total: number };
   /** What an `update` job found, or did. */
   update?: UpdateResult;
+  /** What a `new-branch` job found, did or left behind. */
+  newBranch?: NewBranchResult;
   error?: { code: 'AUTH' | 'REJECTED' | 'GIT_FAILED'; message: string; output: string };
 };
 

@@ -14,6 +14,7 @@ export type Sync = ReturnType<typeof syncCommands>;
 /** The words for a job that is running, and for one that failed. */
 export const JOB_LABELS: Record<Job['kind'], PanelKey> = {
   commit: 'jobs.commit',
+  'new-branch': 'jobs.newBranch',
   fetch: 'jobs.fetch',
   unshallow: 'jobs.unshallow',
   pull: 'jobs.pull',
@@ -51,7 +52,7 @@ const VERBS: Record<SyncAction['action'], PanelKey> = {
 const isFinished = (job: Job) => job.status === 'done' && !job.isCancelled;
 
 /** A path as the user's shell takes it. A Windows shell has no single quotes. */
-function quote(path: string): string {
+export function quote(path: string): string {
   if (/^[\w./:\\-]+$/.test(path)) return path;
   return /^([a-z]:|\\\\)/i.test(path) ? `"${path}"` : `'${path.replaceAll("'", "'\\''")}'`;
 }
@@ -243,5 +244,5 @@ export function syncCommands(host: Host, viewId: string, actions: Actions, isMul
     });
   };
 
-  return { destination, attempt, run, push, pull, pushTo, forcePush };
+  return { destination, attempt, run, push, pull, pushTo, forcePush, addRemote };
 }
