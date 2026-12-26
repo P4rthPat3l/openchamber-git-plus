@@ -85,7 +85,16 @@ test('the commit stands under the history, and the diff has the whole other side
   expect(diff.x).toBeGreaterThanOrEqual(commit.x + commit.width);
   expect([diff.y, diff.height]).toEqual([0, viewport?.height]);
   await expect(row(page, short(repo))).toBeInViewport({ ratio: 1 });
-  // However long the message is.
+  // The message and the files share one scroll on the pane.
+  const scrolls = await page.locator('.commit-details').evaluate((details) => {
+    const about = details.querySelector('.commit-about')!;
+    return {
+      pane: details.scrollHeight > details.clientHeight,
+      about: about.scrollHeight > about.clientHeight,
+    };
+  });
+  expect(scrolls).toEqual({ pane: true, about: false });
+  await page.getByTestId('commit-file-row-d.txt').scrollIntoViewIfNeeded();
   await expect(page.getByTestId('commit-file-row-d.txt')).toBeInViewport({ ratio: 1 });
 
   const edge = await box('commit-details-resizer');

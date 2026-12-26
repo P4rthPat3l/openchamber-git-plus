@@ -2859,12 +2859,6 @@ button.line-pick:focus-visible {
   z-index: 2;
 }
 
-/* A long message scrolls by itself, so the files stay in view. */
-.commit-beside .commit-about {
-  max-height: calc(190rem / 14);
-  overflow: auto;
-}
-
 .commit-details h3 {
   margin: 0 0 calc(4rem / 14);
   font-size: 1rem;
