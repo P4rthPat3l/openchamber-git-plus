@@ -23,6 +23,7 @@ import {
   integratePreviewRequest,
   integrateRequest,
   logRequest,
+  newBranchRequest,
   operationRequest,
   pathsRequest,
   pickRequest,
@@ -55,6 +56,7 @@ import { readAuthors, readCommit, readCommitDiff, readLog } from './history.ts';
 import { previewIntegrate, startIntegrate } from './integrate.ts';
 import { cancelJob, stopJobs } from './jobs.ts';
 import { withLock } from './lock.ts';
+import { startNewBranch } from './new-branch.ts';
 import { startOperation } from './operations.ts';
 import { previewReset, resetTo, startPick } from './reset.ts';
 import { startSession } from './session.ts';
@@ -129,6 +131,7 @@ const routes = new Map<string, (body: unknown) => Promise<unknown>>([
   ['/stash/diff', (body) => inRepo(stashDiffRequest.parse(body), readStashDiff)],
   // Jobs take the lock themselves, and hold it until they end.
   ['/commit', (body) => inRepo(commitRequest.parse(body), startCommit)],
+  ['/new-branch', (body) => inRepo(newBranchRequest.parse(body), startNewBranch)],
   ['/sync', (body) => inRepo(syncRequest.parse(body), startSync)],
   ['/pick', (body) => inRepo(pickRequest.parse(body), startPick)],
   ['/integrate', (body) => inRepo(integrateRequest.parse(body), startIntegrate)],

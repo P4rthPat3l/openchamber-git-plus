@@ -24,7 +24,7 @@ async function readJob(host: Host, root: string, viewId: string, id: string): Pr
 export async function waitForJob(
   host: Host,
   viewId: string,
-  path: '/commit' | '/sync' | '/operation' | '/pick' | '/integrate' | '/cleanup',
+  path: '/commit' | '/new-branch' | '/sync' | '/operation' | '/pick' | '/integrate' | '/cleanup',
   request: { repo: string; jobId: string },
 ): Promise<Job> {
   let job: Job | undefined;

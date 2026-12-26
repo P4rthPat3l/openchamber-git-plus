@@ -2,15 +2,35 @@ import { RiCloseLine } from '@remixicon/react';
 import { useState } from 'react';
 import type { Actions } from './actions.ts';
 import type { Repo } from './changes/rows.ts';
-import { useI18n } from './i18n.ts';
+import type { I18nParams } from '../i18n/format.ts';
+import { useI18n, type PanelKey } from './i18n.ts';
 import { IconButton, TextButton } from './kit.tsx';
-import { post, type Host } from './service.ts';
+import { post, toFailure, type Host } from './service.ts';
+
+/** A toast whose words follow the language until it is dismissed. */
+export type BranchNotice = { key: PanelKey; params?: I18nParams; url?: string };
 
 /**
  * Undo for a discarded block. The host's toasts cannot hold buttons, and this one follows `/state`, so
  * it also shows when the answer of the discard was lost.
  */
-export function Toasts({ host, repos, isMulti, actions, isBusy }: { host: Host; repos: Repo[]; isMulti: boolean; actions: Actions; isBusy: boolean }) {
+export function Toasts({
+  host,
+  repos,
+  isMulti,
+  actions,
+  isBusy,
+  notice,
+  onDismissNotice,
+}: {
+  host: Host;
+  repos: Repo[];
+  isMulti: boolean;
+  actions: Actions;
+  isBusy: boolean;
+  notice?: BranchNotice | null;
+  onDismissNotice?: () => void;
+}) {
   const { t } = useI18n();
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   // Text to copy from an undo that could not be applied.
@@ -41,6 +61,25 @@ export function Toasts({ host, repos, isMulti, actions, isBusy }: { host: Host; 
             ]
           : [],
       )}
+      {notice ? (
+        <div className="toast" role="status" data-testid="new-branch-toast">
+          <span className="toast-text">{t(notice.key, notice.params)}</span>
+          {notice.url ? (
+            <TextButton
+              testId="new-branch-open-pr-button"
+              onClick={() => {
+                const url = notice.url;
+                if (url) void host.openUrl(url).catch((error) => actions.report('open the pull request', toFailure(error)));
+              }}
+            >
+              {t('commit.newBranch.openPr')}
+            </TextButton>
+          ) : null}
+          <IconButton testId="new-branch-dismiss-button" label={t('common.dismiss')} onClick={() => onDismissNotice?.()}>
+            <RiCloseLine />
+          </IconButton>
+        </div>
+      ) : null}
       {conflict !== undefined ? (
         <div className="toast" role="status" data-testid="undo-conflict-toast">
           <span className="toast-text">{t('toast.undoConflict')}</span>
