@@ -165,7 +165,7 @@ async function writeCommit(root: string, { headers, encoding }: Commit, message:
 
 /** The range's commits, kept refs, signing state and how many a remote already holds. */
 async function previewRange(root: string, branch: string, range: { oid: string; parents: string[] }[]): Promise<CleanupPreview> {
-  const oldest = range.at(-1)?.oid ?? '';
+  const { oid: oldest = '', parents = [] } = range.at(-1) ?? {};
   const newest = range[0]?.oid ?? '';
   const fields = ['%H', '%aN', '%ct', '%B'].join('%n');
   const [log, keepers, raw, signing, unpushed] = await Promise.all([
@@ -191,6 +191,7 @@ async function previewRange(root: string, branch: string, range: { oid: string; 
       .map((ref) => ref.replace(/^refs\/(heads|tags)\//, '')),
     hasSigning: signing.stdout.toString('utf8').trim() === 'true' || /^gpgsig/m.test(raw.toString('latin1')),
     pushed: unpushed === 'all' ? 0 : range.filter(({ oid }) => !unpushed.has(oid)).length,
+    hasOlder: parents.length > 0,
   };
 }
 

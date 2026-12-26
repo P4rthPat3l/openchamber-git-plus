@@ -1,10 +1,11 @@
 import { RiArrowUpLine, RiCloseLine, RiErrorWarningLine, RiGitBranchLine, RiGitCommitLine, RiSearchLine } from '@remixicon/react';
 import { moveListSelection, navigationKey } from '@openchamber/sdk/ui';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import type { BranchesAnswer, LogCommit, LogRequest } from '../../contract.ts';
 import { PathLabel } from '../changes/labels.tsx';
 import type { Repo } from '../changes/rows.ts';
+import { blockedBy } from '../commands.ts';
 import { ContextMenu, type MenuAt } from '../ContextMenu.tsx';
 import { FileIcon } from '../icons/FileIcon.tsx';
 import { formatNumber, t } from '../i18n.ts';
@@ -33,7 +34,8 @@ export function HistoryList(props: {
   /** The chosen base of the repository, shared with Compare. */
   base: string | undefined;
   onBase: (base: string) => void;
-  onSquash: () => void;
+  /** Without commits, every commit since the base. */
+  onSquash: (commits?: LogCommit[]) => void;
   picked: LogCommit | null;
   /** Nothing closes the commit when it has left the list. */
   onPick: (commit: LogCommit | null) => void;
@@ -61,6 +63,8 @@ export function HistoryList(props: {
   const [branches, setBranches] = useState<BranchesAnswer>();
   const [authors, setAuthors] = useState<string[]>([]);
   const [menu, setMenu] = useState<MenuAt>();
+  const [marked, setMarked] = useState<ReadonlySet<string>>(new Set());
+  const anchor = useRef<string>(null);
   const [closeMenu] = useState(() => () => setMenu(undefined));
   const scroller = useRef<HTMLDivElement>(null);
   const focusKey = useRef<string>(null);
@@ -77,6 +81,16 @@ export function HistoryList(props: {
   };
   const version = `${head.branch}:${head.oid}:${refs}`;
   const { log, failure, isLoading, reload, retry, readMore } = useLog(host, root, filter, version);
+  // A choice of commits ends when the list it was made in changes.
+  const listKey = JSON.stringify([head.branch, head.oid, scope, query, author, since, props.file?.path, props.base]);
+  const [markedIn, setMarkedIn] = useState(listKey);
+  if (markedIn !== listKey) {
+    setMarkedIn(listKey);
+    setMarked(new Set());
+  }
+  const selected = marked.size > 1 ? (log?.commits.filter(({ oid }) => marked.has(oid)) ?? []) : [];
+  const isSelecting = selected.length > 1;
+  const isSquashBlocked = props.isBusy || head.branch === null || blockedBy(repo) !== undefined;
 
   useEffect(() => {
     const timer = window.setTimeout(() => setQuery(search.trim()), TYPING_MS);
@@ -152,7 +166,40 @@ export function HistoryList(props: {
   };
   useLayoutEffect(focusPending);
 
+  /** Marks every commit from the anchor to this one. A new choice starts at `from`. */
+  const markTo = (oid: string, from: string) => {
+    if (marked.size === 0) anchor.current = from;
+    const ids = log?.commits.map((commit) => commit.oid) ?? [];
+    const end = ids.indexOf(oid);
+    const start = ids.indexOf(anchor.current ?? oid);
+    const first = start < 0 ? end : start;
+    setMarked(new Set(ids.slice(Math.min(first, end), Math.max(first, end) + 1)));
+  };
+
+  const pick = (commit: LogCommit, event: MouseEvent) => {
+    if (event.shiftKey) return markTo(commit.oid, picked?.oid ?? commit.oid);
+    anchor.current = commit.oid;
+    if (event.ctrlKey || event.metaKey) {
+      const next = new Set(marked);
+      // The open commit is the first one picked.
+      if (next.size === 0 && picked) next.add(picked.oid);
+      if (!next.delete(commit.oid)) next.add(commit.oid);
+      return setMarked(next);
+    }
+    setMarked(new Set());
+    onPick(commit);
+  };
+
+  const clearSelection = () => {
+    setMarked(new Set());
+    scroller.current?.querySelector<HTMLElement>(`[data-key="${anchor.current}"]`)?.focus();
+  };
+
   const move = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && marked.size > 0) {
+      event.preventDefault();
+      return setMarked(new Set());
+    }
     const step = navigationKey(event);
     if (!step) return;
     const commits = rows.flatMap((row) => (row.kind === 'commit' ? [{ id: row.key, row }] : []));
@@ -163,11 +210,30 @@ export function HistoryList(props: {
     focusKey.current = next.id;
     virtualizer.scrollToIndex(rows.indexOf(next.row));
     focusPending();
-    if (props.opensOnMove) onPick(next.row.commit);
+    if (event.shiftKey && from) return markTo(next.id, from);
+    anchor.current = next.id;
+    if (props.opensOnMove) {
+      setMarked(new Set());
+      onPick(next.row.commit);
+    }
   };
 
-  const openMenu = (commit: LogCommit, x: number, y: number, origin: HTMLElement) =>
-    setMenu({ x, y, origin, items: props.items(repo, commit).map((item) => ({ ...item, testId: `history-menu-${item.id}-button` })) });
+  const openMenu = (commit: LogCommit, x: number, y: number, origin: HTMLElement) => {
+    if (!marked.has(commit.oid)) setMarked(new Set());
+    const items =
+      isSelecting && marked.has(commit.oid)
+        ? [
+            {
+              id: 'squash-selected',
+              label: t('squash.selected', { count: selected.length }),
+              hint: head.branch === null ? t('history.fixed.noBranch') : undefined,
+              isDisabled: isSquashBlocked,
+              onPick: () => props.onSquash(selected),
+            },
+          ]
+        : props.items(repo, commit);
+    setMenu({ x, y, origin, items: items.map((item) => ({ ...item, testId: `history-menu-${item.id}-button` })) });
+  };
 
   const showNewest = () => {
     scroller.current?.scrollTo({ top: 0 });
@@ -264,8 +330,21 @@ export function HistoryList(props: {
               variant="outline"
               size="sm"
               disabled={props.isBusy}
-              onClick={props.onSquash}
+              onClick={() => props.onSquash()}
             />
+          </div>
+        ) : null}
+        {isSelecting ? (
+          <div className="history-selection">
+            <Button
+              testId="history-squash-selected-button"
+              label={t('squash.selected', { count: selected.length })}
+              variant="outline"
+              size="sm"
+              disabled={isSquashBlocked}
+              onClick={() => props.onSquash(selected)}
+            />
+            <Button testId="history-selection-clear-button" label={t('diff.clearLines')} variant="ghost" size="sm" onClick={clearSelection} />
           </div>
         ) : null}
       </div>
@@ -293,8 +372,9 @@ export function HistoryList(props: {
                     data-key={row.key}
                     data-testid={`history-commit-row-${row.key.slice(0, 7)}`}
                     aria-current={picked?.oid === row.key}
+                    aria-pressed={marked.size > 0 ? marked.has(row.key) : undefined}
                     title={row.commit.subject}
-                    onClick={() => onPick(row.commit)}
+                    onClick={(event) => pick(row.commit, event)}
                     onContextMenu={(event) => {
                       event.preventDefault();
                       openMenu(row.commit, event.clientX, event.clientY, event.currentTarget);

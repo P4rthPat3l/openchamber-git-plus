@@ -62,6 +62,12 @@ test('the since controls and squash dialog stay in an Arabic frame', async ({ pa
   const button = page.getByTestId('history-squash-button');
   await expect(button).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+  const rows = page.locator('.commit-row');
+  await rows.nth(0).click({ modifiers: ['Control'] });
+  await rows.nth(1).click({ modifiers: ['Control'] });
+  await expect(page.getByTestId('history-squash-selected-button')).toBeInViewport({ ratio: 1 });
+  await expect(page.getByTestId('history-selection-clear-button')).toBeInViewport({ ratio: 1 });
+  await page.getByTestId('history-selection-clear-button').getByRole('button').click();
   await button.click();
   const dialog = page.getByTestId('squash-dialog');
   await expect(dialog).toBeVisible();

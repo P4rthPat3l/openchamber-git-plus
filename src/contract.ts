@@ -542,6 +542,8 @@ export type CleanupPreview = {
   hasSigning: boolean;
   /** How many commits of the list a remote branch already holds. */
   pushed: number;
+  /** There is a commit older than the oldest of the list. */
+  hasOlder: boolean;
   /** A branch squash preview: the base compared with, and where the branch left it. */
   base?: string;
   from?: string;

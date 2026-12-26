@@ -2610,6 +2610,7 @@ button.line-pick:focus-visible {
 }
 
 .history-filters {
+  position: relative;
   display: flex;
   flex: none;
   flex-direction: column;
@@ -2661,6 +2662,21 @@ button.line-pick:focus-visible {
 
 .history-squash > .kit {
   max-width: 100%;
+}
+
+/* A choice of commits stands over the filters, which keep their room, so that no row moves under the pointer. */
+.history-filters:has(> .history-selection) > :not(.history-selection) {
+  visibility: hidden;
+}
+
+.history-selection {
+  position: absolute;
+  inset: 0 calc(8rem / 14) calc(8rem / 14);
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  gap: calc(6rem / 14);
 }
 
 .history-selects .oc-sdk-select,
@@ -2719,8 +2735,14 @@ button.line-pick:focus-visible {
   background-color: var(--oc-hover);
 }
 
-.commit-row[aria-current='true'] {
+.commit-row[aria-current='true'],
+.commit-row[aria-pressed='true'] {
   background-color: var(--oc-selection);
+}
+
+/* While several are chosen, the open commit looks chosen only when it is. */
+.commit-row[aria-current='true'][aria-pressed='false'] {
+  background-color: transparent;
 }
 
 .graph {

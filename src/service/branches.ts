@@ -1,5 +1,5 @@
 import type { Branch, BranchesAnswer, BranchRequest } from '../contract.ts';
-import { commitOf, git, gitToEnd, runGit, ServiceError } from './git.ts';
+import { branchRef, commitOf, git, gitToEnd, runGit, ServiceError } from './git.ts';
 import { refuseDuringOperation } from './operations.ts';
 import { bringBack } from './stash.ts';
 import { readStatus } from './state.ts';
@@ -54,8 +54,10 @@ export async function changeBranch(root: string, request: BranchRequest): Promis
   } else {
     await refuseDuringOperation(root);
     if (request.action === 'create') {
+      // Git logs the start as it is given, and the base of the new branch is read from that. So a branch goes by name.
+      const from = request.from ? [(await branchRef(root, request.from)) ?? (await commitOf(root, request.from))] : [];
       // Never tracks the branch it was made from, or a plain push would go there.
-      await switchTo(root, ['-c', name, '--no-track', ...(request.from ? [await commitOf(root, request.from)] : [])]);
+      await switchTo(root, ['-c', name, '--no-track', ...from]);
       return;
     }
     const args = request.remote

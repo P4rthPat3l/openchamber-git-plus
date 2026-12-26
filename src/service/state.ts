@@ -5,7 +5,7 @@ import type { ConflictedEntry, FileEntry, InitRequest, ReposState, RepoState, St
 import { autoFetchPause } from './auto-fetch.ts';
 import { readLastEdit } from './cleanup.ts';
 import { countMarkers } from './conflicts.ts';
-import { git, nulItems, runGit, ServiceError, sha1 } from './git.ts';
+import { branchRef, git, nulItems, runGit, ServiceError, sha1 } from './git.ts';
 import { isJobAtWork, latestJob } from './jobs.ts';
 import { readOperation } from './operations.ts';
 import { readUndo } from './undo.ts';
@@ -388,15 +388,48 @@ async function readRefs(root: string, branch: string | null) {
   return { upstream, defaultBranch };
 }
 
-/** The remote copy of the default branch, else the local one. On the default branch itself, its upstream. */
-export async function defaultBase(root: string, branch: string | null): Promise<string | null> {
-  const { defaultBranch } = await readRefs(root, branch);
-  if (!defaultBranch) return null;
-  const remote = `refs/remotes/origin/${defaultBranch}`;
-  const candidates = branch === defaultBranch ? [`${branch}@{upstream}`] : [remote, `refs/heads/${defaultBranch}`];
-  for (const candidate of candidates) {
-    const { code, stdout } = await runGit(root, ['rev-parse', '--verify', '--quiet', '--symbolic-full-name', candidate]);
-    if (code === 0) return stdout.toString('utf8').trim();
+/** What Git logged for a ref, the newest first, each with the commit it led to. Git drops entries after about 90 days. */
+async function readMoves(root: string, ref: string) {
+  const { stdout } = await runGit(root, ['log', '-g', '--no-show-signature', '--format=%H %gs', ref, '--']);
+  return lines(stdout).map((line) => ({ oid: line.slice(0, line.indexOf(' ')), what: line.slice(line.indexOf(' ') + 1) }));
+}
+
+/** What `branch` was made from, as far as Git's log still says: a branch, or another name for a commit. */
+async function madeFrom(root: string, branch: string): Promise<string | null> {
+  const first = (await readMoves(root, `refs/heads/${branch}`)).at(-1);
+  const start = /^branch: Created from (.+)$/.exec(first?.what ?? '')?.[1];
+  if (start !== 'HEAD') return start ?? null;
+  // Made without naming a start, so HEAD's log says what was checked out. A later visit has another commit.
+  const move = (await readMoves(root, 'HEAD')).findLast(({ oid, what }) => oid === first?.oid && what.endsWith(` to ${branch}`));
+  return /^checkout: moving from (\S+) to /.exec(move?.what ?? '')?.[1] ?? null;
+}
+
+/** The remote copy of a branch, else the local one. `name` can also name it in full, or with another remote. */
+async function copyOf(root: string, name: string): Promise<string | null> {
+  const short = name.replace(/^(refs\/heads\/|refs\/remotes\/origin\/|origin\/)/, '');
+  for (const candidate of [`refs/remotes/origin/${short}`, `refs/heads/${short}`, name]) {
+    const ref = await branchRef(root, candidate);
+    if (ref) return ref;
   }
   return null;
+}
+
+/**
+ * The branch this one was made from, or the default branch where that leaves fewer commits to this one, such as
+ * after a rebase onto it. On the default branch itself, its upstream.
+ */
+export async function defaultBase(root: string, branch: string | null): Promise<string | null> {
+  const { defaultBranch } = await readRefs(root, branch);
+  if (branch !== null && branch === defaultBranch) return branchRef(root, `${branch}@{upstream}`);
+  const names = [branch === null ? null : await madeFrom(root, branch), defaultBranch];
+  const refs: string[] = [];
+  for (const name of names) {
+    const ref = name ? await copyOf(root, name) : null;
+    // A checkout of a remote branch is made from its own copy there, which says nothing about where it left.
+    if (ref && !refs.includes(ref) && ref.replace(/^refs\/(heads|remotes\/[^/]+)\//, '') !== branch) refs.push(ref);
+  }
+  if (refs.length < 2) return refs[0] ?? null;
+  const count = async (ref: string) => Number((await git(root, ['rev-list', '--count', `${ref}..HEAD`])).toString('utf8'));
+  const [parent = 0, other = 0] = await Promise.all(refs.map(count));
+  return (other < parent ? refs[1] : refs[0]) ?? null;
 }

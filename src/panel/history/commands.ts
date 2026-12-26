@@ -30,6 +30,7 @@ export function commitItems(options: {
   actions: Actions;
   commands: Commands;
   edit: (root: string, oid: string) => void;
+  squash: (repo: Repo, commit: LogCommit) => void;
 }): CommitItems {
   const { host, viewId, actions, commands } = options;
   /** The branch and commit the question was about, so an answer never moves another branch. */
@@ -165,7 +166,11 @@ export function commitItems(options: {
             },
           ]
         : []),
-      { id: 'edit', startsGroup: !isHead, label: t('history.menu.edit'), hint: fixed, isDisabled: isBlocked || fixed !== undefined, onPick: () => options.edit(repo.state.root, oid) },
+      // The first commit has none to be squashed into.
+      ...(commit.parents.length === 0
+        ? []
+        : [{ id: 'squash', startsGroup: !isHead, label: t('history.menu.squash'), hint: fixed, isDisabled: isBlocked || fixed !== undefined, onPick: () => options.squash(repo, commit) }]),
+      { id: 'edit', startsGroup: !isHead && commit.parents.length === 0, label: t('history.menu.edit'), hint: fixed, isDisabled: isBlocked || fixed !== undefined, onPick: () => options.edit(repo.state.root, oid) },
       { id: 'reset', label: t('history.menu.reset'), isDisabled: isBlocked, isDestructive: true, onPick: () => void reset(repo, commit) },
     ];
   };

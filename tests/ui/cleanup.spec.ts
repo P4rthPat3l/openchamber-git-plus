@@ -106,7 +106,8 @@ test('says why Apply waits: nothing left, a squash with nothing older, an empty 
   await start(page, repo, 'HEAD~1');
   const reason = page.getByTestId('edit-commits-reason');
 
-  await action(page, a).selectOption('squash');
+  await action(page, b).selectOption('squash');
+  await page.getByTestId(`edit-commits-down-button-${b}`).click();
   await expect(reason).toHaveText('The oldest commit that stays cannot be squashed.');
   await action(page, a).selectOption('drop');
   await action(page, b).selectOption('drop');
@@ -115,6 +116,20 @@ test('says why Apply waits: nothing left, a squash with nothing older, an empty 
   await message(page, b).fill('  ');
   await expect(reason).toHaveText('Write a message for each commit that needs one.');
   await expect(applyButton(page)).toBeDisabled();
+});
+
+test('the oldest commit of the editor cannot be squashed, and says where to start', async ({ page }) => {
+  const repo = branch('a', 'b');
+  const [a, b] = [short(repo, 'HEAD~1'), short(repo)];
+  await start(page, repo, 'HEAD');
+
+  await expect(action(page, b).locator('option[value="squash"]')).toBeDisabled();
+  await expect(row(page, b)).toContainText('To squash it, start the edit from an older commit.');
+
+  await press(page, 'edit-commits-cancel-button');
+  await openEditor(page, a);
+  await expect(action(page, b).locator('option[value="squash"]')).toBeEnabled();
+  await expect(action(page, a).locator('option[value="squash"]')).toBeDisabled();
 });
 
 test('leaving asks only when there are edits', async ({ page }) => {

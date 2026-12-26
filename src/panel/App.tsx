@@ -32,7 +32,7 @@ import { commitItems } from './history/commands.ts';
 import { EditCommits, hasEdits, type CommitEdit } from './history/EditCommits.tsx';
 import { CommitPane } from './history/CommitPane.tsx';
 import { HistoryList } from './history/HistoryList.tsx';
-import { squashBranch } from './history/squash.ts';
+import { squashCommits } from './history/squash.ts';
 import { BranchRow, FolderName, FolderSync } from './Header.tsx';
 import { FileIconSprite, ThemeMode } from './icons/FileIcon.tsx';
 import { normalizeLocale } from '../i18n/locale.ts';
@@ -56,8 +56,11 @@ const WIDE = '(min-width: 600px)';
 // A commit's files need this height to stand under the history. In a lower frame they take the place of the diff.
 const TALL = '(min-height: 500px)';
 
-type Layout = { mode: DiffMode; isWrapped: boolean; isSpaceHidden: boolean; /** The chosen base of each repository. */ bases: Record<string, string>; splitShare: number; isTree: boolean | null; sort: Sort; grouping: Grouping; listWidth: number | null; stagedHeight: number | null; commitHeight: number | null; detailsHeight: number | null };
+type Layout = { mode: DiffMode; isWrapped: boolean; isSpaceHidden: boolean; /** The chosen base of each branch, by `baseKey`. */ bases: Record<string, string>; splitShare: number; isTree: boolean | null; sort: Sort; grouping: Grouping; listWidth: number | null; stagedHeight: number | null; commitHeight: number | null; detailsHeight: number | null };
 const DEFAULT_LAYOUT: Layout = { mode: 'unified', isWrapped: false, isSpaceHidden: false, bases: {}, splitShare: 0.5, isTree: null, sort: 'path', grouping: 'staging', listWidth: null, stagedHeight: null, commitHeight: null, detailsHeight: null };
+
+// Branch names have no colon.
+const baseKey = ({ state }: Repo) => `${state.root}:${state.head.branch ?? ''}`;
 
 /** The stored view comes from a previous version or another window, so each field is checked. */
 function toLayout(stored: unknown): Layout {
@@ -238,6 +241,8 @@ export function App({ host }: { host: Host }) {
       setCommitPick(null);
       setCommitEdit({ folder, root, oid });
     });
+  const squash = (repo: Repo, commits?: LogCommit[]) =>
+    leaveEdit(() => squashCommits({ host, viewId, actions, repo, commits, base: layout.bases[baseKey(repo)], onStopped: (root) => showView(root, 'changes') }));
   // What the user is looking at, so that an answer that comes late does not take them away from it.
   const place = useRef('');
   place.current = JSON.stringify([folder, repoView, selection, commitPick?.oid, comparePick?.file.path, stashPick?.oid, stashPick?.file.path]);
@@ -271,7 +276,7 @@ export function App({ host }: { host: Host }) {
     isMulti,
   });
   const conflicts = conflictCommands({ host, actions });
-  const items = commitItems({ host, viewId, actions, commands, edit: editCommits });
+  const items = commitItems({ host, viewId, actions, commands, edit: editCommits, squash: (repo, commit) => squash(repo, [commit]) });
   // Unlike a question, a menu or another view does not come back with its folder.
   if (branchMenu && branchMenu.folder !== folder) setBranchMenu(undefined);
   if (repoMenu && repoMenu.folder !== folder) setRepoMenu(undefined);
@@ -757,10 +762,10 @@ export function App({ host }: { host: Host }) {
                 key={`${folder}:${viewed.state.root}`}
                 host={host}
                 repo={viewed}
-                base={layout.bases[viewed.state.root]}
+                base={layout.bases[baseKey(viewed)]}
                 onBase={(base) => {
                   setComparePick(null);
-                  changeLayout({ bases: { ...layout.bases, [viewed.state.root]: base } });
+                  changeLayout({ bases: { ...layout.bases, [baseKey(viewed)]: base } });
                 }}
                 picked={comparePick}
                 onPick={setComparePick}
@@ -773,22 +778,13 @@ export function App({ host }: { host: Host }) {
                 host={host}
                 repo={viewed}
                 items={items}
-                base={layout.bases[viewed.state.root]}
+                base={layout.bases[baseKey(viewed)]}
                 onBase={(base) => {
                   setCommitPick(null);
                   setComparePick(null);
-                  changeLayout({ bases: { ...layout.bases, [viewed.state.root]: base } });
+                  changeLayout({ bases: { ...layout.bases, [baseKey(viewed)]: base } });
                 }}
-                onSquash={() =>
-                  squashBranch({
-                    host,
-                    viewId,
-                    actions,
-                    repo: viewed,
-                    base: layout.bases[viewed.state.root],
-                    onStopped: (root) => showView(root, 'changes'),
-                  })
-                }
+                onSquash={(commits) => squash(viewed, commits)}
                 picked={commitPick}
                 onPick={(commit) =>
                   leaveEdit(() => {

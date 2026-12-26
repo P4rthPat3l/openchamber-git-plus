@@ -738,6 +738,73 @@ test('says no base, unrelated history, no commits since base, a deleted base and
   expect(empty.from).toBeUndefined();
 });
 
+/** `main`, then `development` two commits on, both also on `origin`. */
+function stacked(): string {
+  const remote = temporaryFolder();
+  git(remote, 'init', '-q', '--bare');
+  const repo = simple();
+  git(repo, 'remote', 'add', 'origin', remote);
+  git(repo, 'push', '-q', '-u', 'origin', 'main');
+  git(repo, 'switch', '-qc', 'development');
+  commit(repo, 'dev one', { 'd1.txt': '1\n' });
+  commit(repo, 'dev two', { 'd2.txt': '2\n' });
+  git(repo, 'push', '-q', '-u', 'origin', 'development');
+  return repo;
+}
+
+const since = async (repo: string) => {
+  const answer = await log(repo, { scope: 'since' });
+  return { base: answer.base, commits: subjects(answer) };
+};
+
+for (const [how, create] of [
+  ['switch -c from a named branch', ['switch', '-qc', 'feature', 'development']],
+  ['switch -c from the branch that is checked out', ['switch', '-qc', 'feature']],
+  ['switch -c from the remote copy', ['switch', '-qc', 'feature', '--no-track', 'origin/development']],
+  ['branch', ['branch', 'feature']],
+] as const) {
+  test(`the base of a branch made with ${how} is the branch it was made from`, async () => {
+    const repo = stacked();
+    git(repo, ...create);
+    git(repo, 'switch', '-q', 'feature');
+    commit(repo, 'mine', { 'f.txt': 'f\n' });
+
+    expect(await since(repo)).toEqual({ base: 'refs/remotes/origin/development', commits: ['mine'] });
+  });
+}
+
+test('the base is the remote copy of the parent, and the default branch once the branch moved onto it', async () => {
+  const repo = stacked();
+  git(repo, 'switch', '-qc', 'feature');
+  commit(repo, 'mine', { 'f.txt': 'f\n' });
+  // The local copy of the parent is left behind the remote one, which the branch is replayed onto.
+  git(repo, 'branch', '-f', 'development', 'development~1');
+  expect(await since(repo)).toEqual({ base: 'refs/remotes/origin/development', commits: ['mine'] });
+
+  git(repo, 'switch', '-q', 'main');
+  commit(repo, 'main on', { 'm.txt': 'm\n' });
+  git(repo, 'push', '-q', 'origin', 'main');
+  git(repo, 'switch', '-q', 'feature');
+  git(repo, 'rebase', '-q', '--onto', 'main', 'origin/development');
+  expect(await since(repo)).toEqual({ base: 'refs/remotes/origin/main', commits: ['mine'] });
+});
+
+test('without a record of another branch the base stays the default branch', async () => {
+  const repo = stacked();
+  // Made at a commit, checked out from the remote, and with its log gone.
+  git(repo, 'switch', '-qc', 'at-commit', head(repo, 'development'));
+  expect((await since(repo)).base).toBe('refs/remotes/origin/main');
+
+  git(repo, 'switch', '-q', 'main');
+  git(repo, 'branch', '-qD', 'development');
+  git(repo, 'switch', '-qc', 'development', 'origin/development');
+  expect((await since(repo)).base).toBe('refs/remotes/origin/main');
+
+  git(repo, 'switch', '-qc', 'forgotten');
+  git(repo, 'reflog', 'expire', '--expire=now', '--all');
+  expect((await since(repo)).base).toBe('refs/remotes/origin/main');
+});
+
 test('a branch merge commit is a row in the since list', async () => {
   const repo = simple({ 'a.txt': 'a\n' });
   git(repo, 'switch', '-qc', 'feature');

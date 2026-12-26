@@ -214,11 +214,13 @@ export function EditCommits({ host, repo, repoName, viewId, edit, onChange, onCl
     const short = row.oid.slice(0, 7);
     const message = messages.get(row.oid);
     const group = groups.find((members) => members.includes(row));
+    const isOldest = index === rows.length - 1;
     let note: string | undefined;
     if (row === orphan) note = t('edit.note.orphan');
     else if (row.action === 'squash' && !message) note = t('edit.note.squashMessage');
     else if (row.action === 'reword' && !message) note = t('edit.note.rewordMessage');
     else if (row.action === 'keep' && group && group.length > 1) note = t('edit.note.squashedAbove');
+    else if (row.action === 'keep' && isOldest && loaded?.preview.hasOlder) note = t('edit.note.oldest');
     return (
       <li key={row.oid} className="edit-row" data-action={row.action} data-testid={`edit-commits-row-${short}`} onKeyDown={(event) => onKeyDown(event, index)}>
         <p className="edit-row-subject" title={row.message}>
@@ -238,7 +240,7 @@ export function EditCommits({ host, repo, repoName, viewId, edit, onChange, onCl
               }}
             >
               {ACTIONS.map(([action, label]) => (
-                <option key={action} value={action}>
+                <option key={action} value={action} disabled={action === 'squash' && isOldest}>
                   {t(label)}
                 </option>
               ))}

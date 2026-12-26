@@ -47,6 +47,14 @@ test('a branch made from a remote branch does not track it', async () => {
   expect((await service.repoState(repo)).upstream).toBeNull();
 });
 
+test('a branch made from another is logged under that name, not under its commit', async () => {
+  const repo = twoBranches();
+
+  expect(await branch(repo, { action: 'create', name: 'feature/x', from: 'side' })).toEqual(OK);
+
+  expect(git(repo, 'log', '-g', '--format=%gs', 'feature/x').trim()).toBe('branch: Created from refs/heads/side');
+});
+
 test('lists local and remote branches, and switches to a remote one with tracking', async () => {
   const repo = twoBranches();
   const remote = temporaryFolder();

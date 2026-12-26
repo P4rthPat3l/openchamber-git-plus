@@ -20,6 +20,12 @@
 - The rail badge count comes back after the panel opens when an edit leaves the number of changed files the same.
 - History lists a branch's commits since its base and can squash them into one commit with an editable message. The squash dialog lists every commit it includes, and the list marks the oldest commit since the base.
 - Edit commits accepts commits already on a remote branch, warns before rewriting them, and the Commits edited banner offers Force push after previewing the replaced commits.
+- A commit's menu has Squash into older commit, which squashes it into the one before it.
+- Select several commits in History with Ctrl or Cmd click or Shift click and squash them into one.
+- The oldest commit in Edit commits can no longer be set to Squash into older, and says to start from an older commit.
+- Squash is no longer translated as the vegetable or as crushing.
+- Compare and This branch since base start from the branch yours was made from, when Git still has a record of it.
+- A base you choose is kept for that branch only. Choices made before this are not carried over.
 
 ## 1.0.0
 

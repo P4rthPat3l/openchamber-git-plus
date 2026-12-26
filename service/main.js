@@ -5950,6 +5950,12 @@ async function commitOf(cwd, ref) {
     throw new ServiceError("BAD_REQUEST", `${ref} is not a commit`);
   return oid;
 }
+async function branchRef(cwd, name) {
+  const { stdout } = await runGit(cwd, ["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "--end-of-options", name]);
+  const ref = stdout.toString("utf8").trim().split(`
+`).at(-1);
+  return ref?.startsWith("refs/heads/") || ref?.startsWith("refs/remotes/") ? ref : null;
+}
 async function* gitRecords(cwd, args, input) {
   const child = start(cwd, args, input, TIMEOUT_MS);
   let stderr = "";
@@ -7449,7 +7455,7 @@ ${message}`)]);
   return text(root, ["hash-object", "-t", "commit", "-w", "--stdin"], object);
 }
 async function previewRange(root, branch, range) {
-  const oldest = range.at(-1)?.oid ?? "";
+  const { oid: oldest = "", parents = [] } = range.at(-1) ?? {};
   const newest = range[0]?.oid ?? "";
   const fields = ["%H", "%aN", "%ct", "%B"].join("%n");
   const [log, keepers, raw, signing, unpushed] = await Promise.all([
@@ -7473,7 +7479,8 @@ async function previewRange(root, branch, range) {
     keptBy: keepers.split(`
 `).filter((ref) => ref && ref !== `refs/heads/${branch}`).slice(0, MAX_KEEPERS).map((ref) => ref.replace(/^refs\/(heads|tags)\//, "")),
     hasSigning: signing.stdout.toString("utf8").trim() === "true" || /^gpgsig/m.test(raw.toString("latin1")),
-    pushed: unpushed === "all" ? 0 : range.filter(({ oid }) => !unpushed.has(oid)).length
+    pushed: unpushed === "all" ? 0 : range.filter(({ oid }) => !unpushed.has(oid)).length,
+    hasOlder: parents.length > 0
   };
 }
 async function previewCleanup(root, request) {
@@ -8649,18 +8656,43 @@ async function readRefs(root, branch) {
   const defaultBranch = originHead || (refs.has("refs/heads/main") ? "main" : refs.has("refs/heads/master") ? "master" : null);
   return { upstream, defaultBranch };
 }
-async function defaultBase(root, branch) {
-  const { defaultBranch } = await readRefs(root, branch);
-  if (!defaultBranch)
-    return null;
-  const remote = `refs/remotes/origin/${defaultBranch}`;
-  const candidates = branch === defaultBranch ? [`${branch}@{upstream}`] : [remote, `refs/heads/${defaultBranch}`];
-  for (const candidate of candidates) {
-    const { code, stdout } = await runGit(root, ["rev-parse", "--verify", "--quiet", "--symbolic-full-name", candidate]);
-    if (code === 0)
-      return stdout.toString("utf8").trim();
+async function readMoves(root, ref) {
+  const { stdout } = await runGit(root, ["log", "-g", "--no-show-signature", "--format=%H %gs", ref, "--"]);
+  return lines2(stdout).map((line) => ({ oid: line.slice(0, line.indexOf(" ")), what: line.slice(line.indexOf(" ") + 1) }));
+}
+async function madeFrom(root, branch) {
+  const first = (await readMoves(root, `refs/heads/${branch}`)).at(-1);
+  const start = /^branch: Created from (.+)$/.exec(first?.what ?? "")?.[1];
+  if (start !== "HEAD")
+    return start ?? null;
+  const move = (await readMoves(root, "HEAD")).findLast(({ oid, what }) => oid === first?.oid && what.endsWith(` to ${branch}`));
+  return /^checkout: moving from (\S+) to /.exec(move?.what ?? "")?.[1] ?? null;
+}
+async function copyOf(root, name) {
+  const short = name.replace(/^(refs\/heads\/|refs\/remotes\/origin\/|origin\/)/, "");
+  for (const candidate of [`refs/remotes/origin/${short}`, `refs/heads/${short}`, name]) {
+    const ref = await branchRef(root, candidate);
+    if (ref)
+      return ref;
   }
   return null;
+}
+async function defaultBase(root, branch) {
+  const { defaultBranch } = await readRefs(root, branch);
+  if (branch !== null && branch === defaultBranch)
+    return branchRef(root, `${branch}@{upstream}`);
+  const names = [branch === null ? null : await madeFrom(root, branch), defaultBranch];
+  const refs = [];
+  for (const name of names) {
+    const ref = name ? await copyOf(root, name) : null;
+    if (ref && !refs.includes(ref) && ref.replace(/^refs\/(heads|remotes\/[^/]+)\//, "") !== branch)
+      refs.push(ref);
+  }
+  if (refs.length < 2)
+    return refs[0] ?? null;
+  const count = async (ref) => Number((await git(root, ["rev-list", "--count", `${ref}..HEAD`])).toString("utf8"));
+  const [parent = 0, other = 0] = await Promise.all(refs.map(count));
+  return (other < parent ? refs[1] : refs[0]) ?? null;
 }
 
 // src/service/diff.ts
@@ -9302,7 +9334,8 @@ async function changeBranch(root, request) {
   } else {
     await refuseDuringOperation(root);
     if (request.action === "create") {
-      await switchTo(root, ["-c", name, "--no-track", ...request.from ? [await commitOf(root, request.from)] : []]);
+      const from = request.from ? [await branchRef(root, request.from) ?? await commitOf(root, request.from)] : [];
+      await switchTo(root, ["-c", name, "--no-track", ...from]);
       return;
     }
     const args = request.remote ? ["-c", name, "--track", `refs/remotes/${await requireRemote(root, request.remote)}/${name}`] : ["--no-guess", name];

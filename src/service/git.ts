@@ -99,6 +99,14 @@ export async function commitOf(cwd: string, ref: string): Promise<string> {
   return oid;
 }
 
+/** The full name of the branch that `name` means, or null for anything else, such as a tag or a commit ID. */
+export async function branchRef(cwd: string, name: string): Promise<string | null> {
+  const { stdout } = await runGit(cwd, ['rev-parse', '--verify', '--quiet', '--symbolic-full-name', '--end-of-options', name]);
+  // Git 2.30 prints the option back before the answer.
+  const ref = stdout.toString('utf8').trim().split('\n').at(-1);
+  return ref?.startsWith('refs/heads/') || ref?.startsWith('refs/remotes/') ? ref : null;
+}
+
 /** The items of `-z` output as they arrive. A caller that stops early stops Git too. */
 export async function* gitRecords(cwd: string, args: string[], input: string): AsyncGenerator<string> {
   const child = start(cwd, args, input, TIMEOUT_MS);

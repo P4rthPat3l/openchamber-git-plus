@@ -565,6 +565,33 @@ test('lists commits since the base and shares that base with Compare', async ({ 
   await expect(page.locator('.commit-subject')).toHaveText(['two', 'one']);
 });
 
+test('starts from the parent branch, and keeps a chosen base for its own branch only', async ({ page }) => {
+  const repo = repository({ 'a.txt': 'a\n' });
+  setAuthor(repo);
+  git(repo, 'switch', '-qc', 'development');
+  commitFile(repo, 'd.txt', 'd\n', 'dev work');
+  git(repo, 'switch', '-qc', 'first');
+  commitFile(repo, 'one.txt', '1\n', 'one');
+  git(repo, 'switch', '-qc', 'second', 'development');
+  commitFile(repo, 'two.txt', '2\n', 'two');
+  git(repo, 'switch', '-q', 'first');
+  await open(page, repo);
+  await history(page);
+  await since(page);
+  await expect(page.getByTestId('history-base-select')).toContainText('development');
+  await expect(page.locator('.commit-subject')).toHaveText(['one']);
+
+  await base(page, 'main');
+  await expect(page.locator('.commit-subject')).toHaveText(['one', 'dev work']);
+
+  git(repo, 'switch', '-q', 'second');
+  await expect(page.getByTestId('history-base-select')).toContainText('development', { timeout: 8000 });
+  await expect(page.locator('.commit-subject')).toHaveText(['two']);
+
+  git(repo, 'switch', '-q', 'first');
+  await expect(page.getByTestId('history-base-select')).toContainText('main', { timeout: 8000 });
+});
+
 test('says no base, unrelated history, no commits since base, and a deleted base', async ({ page }) => {
   const trunk = repository({ 'a.txt': 'a\n' });
   setAuthor(trunk);
@@ -727,6 +754,223 @@ test('one-click squash on a rebased branch offers force push for the old remote 
   await press(page, 'force-dialog-confirm');
   await expect.poll(() => git(remote, 'rev-parse', 'refs/heads/feature').trim()).toBe(head(repo));
   await expect(page.locator('.commit-subject')).toHaveText(['f1 and f2']);
+});
+
+const openSquash = async (page: Page, oid: string) => {
+  await page.getByTestId(`history-commit-row-${oid.slice(0, 7)}`).click({ button: 'right' });
+  await page.getByTestId('history-menu-squash-button').click();
+};
+
+test('squashes a commit into the older one from its menu, and keeps the newer ones', async ({ page }) => {
+  const repo = repository({ 'a.txt': 'a\n' });
+  setAuthor(repo);
+  const root = head(repo);
+  commitFile(repo, 'one.txt', '1\n', 'one');
+  commitFile(repo, 'two.txt', '2\n', 'two');
+  const two = head(repo);
+  commitFile(repo, 'three.txt', '3\n', 'three');
+  await open(page, repo);
+  await history(page);
+
+  // The first commit has none before it.
+  await page.getByTestId(`history-commit-row-${root.slice(0, 7)}`).click({ button: 'right' });
+  await expect(page.getByTestId('history-menu-edit-button')).toBeVisible();
+  await expect(page.getByTestId('history-menu-squash-button')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await openSquash(page, two);
+  const dialog = page.getByTestId('squash-dialog');
+  await expect(dialog).toContainText(`Squash ${two.slice(0, 7)} into the older commit?`);
+  await expect(dialog).toContainText('2 commits become 1.');
+  await expect(dialog.getByTestId('dialog-commits').locator('li')).toHaveCount(2);
+  await expect(page.getByTestId('squash-dialog-field-message')).toHaveValue('one\n\ntwo');
+  await page.getByTestId('squash-dialog-field-message').fill('one and two');
+  await press(page, 'squash-dialog-confirm');
+
+  await expect(page.getByTestId('edited-banner')).toBeVisible();
+  expect(git(repo, 'log', '--format=%s').trim().split('\n').slice(0, 2)).toEqual(['three', 'one and two']);
+  expect(git(repo, 'ls-files').trim().split('\n')).toEqual(['a.txt', 'one.txt', 'three.txt', 'two.txt']);
+});
+
+test('refuses to squash a commit of another branch into its parent on this one', async ({ page }) => {
+  const repo = repository({ 'a.txt': 'a\n' });
+  setAuthor(repo);
+  commitFile(repo, 'one.txt', '1\n', 'one');
+  git(repo, 'switch', '-qc', 'other');
+  commitFile(repo, 'side.txt', 's\n', 'side');
+  const side = head(repo);
+  git(repo, 'switch', '-q', 'main');
+  commitFile(repo, 'two.txt', '2\n', 'two');
+  const before = head(repo);
+  await open(page, repo);
+  await history(page);
+  await page.getByTestId('history-scope-select').click();
+  await page.getByRole('option', { name: 'All branches' }).click();
+
+  await openSquash(page, side);
+
+  await expect(page.getByTestId('squash-error-dialog')).toContainText(`${side.slice(0, 7)} is not a commit of main.`);
+  expect(head(repo)).toBe(before);
+});
+
+/** `main` with `base` and one commit for each name, which adds a file of that name. */
+function named(...names: string[]): string {
+  const repo = repository({ 'base.txt': 'base\n' });
+  setAuthor(repo);
+  for (const name of names) commitFile(repo, `${name}.txt`, `${name}\n`, name);
+  return repo;
+}
+
+const subjects = (repo: string) => git(repo, 'log', '--format=%s').trim().split('\n');
+const mark = (page: Page, oid: string) => row(page, oid).click({ modifiers: ['Control'] });
+const marked = (page: Page) => page.locator('.commit-row[aria-pressed="true"] .commit-subject');
+
+test('squashes the commits chosen with Ctrl click, keeps the newer ones, and Undo puts them back', async ({ page }) => {
+  const repo = named('one', 'two', 'three');
+  const before = head(repo);
+  await open(page, repo);
+  await history(page);
+
+  await mark(page, short(repo, 'HEAD~2'));
+  await expect(page.getByTestId('history-squash-selected-button')).toHaveCount(0);
+  const top = await row(page, short(repo)).boundingBox();
+  await mark(page, short(repo, 'HEAD~1'));
+  // The buttons take the place of the filters, so the rows stay under the pointer.
+  expect(await row(page, short(repo)).boundingBox()).toEqual(top);
+  await expect(page.getByTestId('history-search')).toBeHidden();
+  await expect(page.getByTestId('history-squash-selected-button')).toContainText('Squash 2 commits…');
+
+  await press(page, 'history-squash-selected-button');
+  const dialog = page.getByTestId('squash-dialog');
+  await expect(dialog).toContainText('Squash 2 commits into one?');
+  await expect(dialog).not.toContainText('in between');
+  await expect(dialog.getByTestId('dialog-commits').locator('li')).toHaveCount(2);
+  await expect(page.getByTestId('squash-dialog-field-message')).toHaveValue('one\n\ntwo');
+  await press(page, 'squash-dialog-confirm');
+
+  await expect(page.getByTestId('edited-banner')).toBeVisible();
+  expect(subjects(repo)).toEqual(['three', 'one', 'base']);
+  await expect(page.getByTestId('history-squash-selected-button')).toHaveCount(0);
+  await page.getByTestId('edited-undo-button').click();
+  await expect.poll(() => head(repo)).toBe(before);
+});
+
+test('says how many commits in between move above the new one', async ({ page, viewport }) => {
+  const repo = named('one', 'two', 'three', 'four');
+  const tree = head(repo, 'HEAD^{tree}');
+  await open(page, repo);
+  await history(page);
+
+  // Beside the list the open commit is the first one picked. A narrow frame shows it instead of the list.
+  if ((viewport?.width ?? 0) < 600) await mark(page, short(repo));
+  else await row(page, short(repo)).click();
+  await mark(page, short(repo, 'HEAD~2'));
+  await row(page, short(repo, 'HEAD~2')).click({ button: 'right' });
+  await expect(page.getByRole('menuitem')).toHaveText(['Squash 2 commits…']);
+  await page.getByTestId('history-menu-squash-selected-button').click();
+  await expect(page.getByTestId('squash-dialog')).toContainText('1 commit in between moves above the new commit. This can cause conflicts.');
+  await press(page, 'squash-dialog-confirm');
+
+  await expect(page.getByTestId('edited-banner')).toBeVisible();
+  expect(subjects(repo)).toEqual(['three', 'two', 'one', 'base']);
+  expect(git(repo, 'log', '-1', '--skip=1', '--format=%B').trim()).toBe('two\n\nfour');
+  expect(head(repo, 'HEAD^{tree}')).toBe(tree);
+});
+
+test('a conflict from moving a commit can be aborted, which also brings back uncommitted work', async ({ page }) => {
+  const repo = named();
+  for (const text of ['start', 'one', 'two', 'three']) commitFile(repo, 'f.txt', `${text}\n`, text);
+  const before = head(repo);
+  write(repo, 'base.txt', 'not committed\n');
+  await open(page, repo);
+  await history(page);
+
+  await mark(page, short(repo, 'HEAD~2'));
+  await mark(page, short(repo));
+  await press(page, 'history-squash-selected-button');
+  await press(page, 'squash-dialog-confirm');
+
+  await expect(page.getByTestId('changes-file-row-conflicted-f.txt')).toBeVisible();
+  await page.getByTestId('operation-abort-button').click();
+  await press(page, 'abort-dialog-confirm');
+  await expect.poll(() => head(repo)).toBe(before);
+  await expect.poll(() => status(repo)).toBe(' M base.txt');
+  expect(git(repo, 'stash', 'list')).toBe('');
+});
+
+test('selects a range with Shift, and ends the choice on Escape, a plain click, Clear or a new commit', async ({ page, viewport }) => {
+  test.skip((viewport?.width ?? 0) < 600, 'a narrow frame leaves the list when a commit opens');
+  const repo = named('one', 'two', 'three', 'four');
+  const [four, three, two] = [short(repo), short(repo, 'HEAD~1'), short(repo, 'HEAD~2')];
+  await open(page, repo);
+  await history(page);
+
+  await mark(page, four);
+  await row(page, two).click({ modifiers: ['Shift'] });
+  await expect(marked(page)).toHaveText(['four', 'three', 'two']);
+  await page.keyboard.press('Escape');
+  await expect(marked(page)).toHaveCount(0);
+
+  await row(page, four).click();
+  await row(page, four).focus();
+  await page.keyboard.press('Shift+ArrowDown');
+  await page.keyboard.press('Shift+ArrowDown');
+  await expect(marked(page)).toHaveText(['four', 'three', 'two']);
+  await press(page, 'history-selection-clear-button');
+  await expect(marked(page)).toHaveCount(0);
+  await expect(page.getByTestId('history-search')).toBeVisible();
+
+  await mark(page, three);
+  await mark(page, two);
+  await row(page, short(repo, 'HEAD~3')).click({ button: 'right' });
+  await expect(page.getByTestId('history-menu-squash-button')).toBeVisible();
+  await expect(marked(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await mark(page, three);
+  await mark(page, two);
+  await row(page, four).click();
+  await expect(marked(page)).toHaveCount(0);
+
+  await mark(page, three);
+  await expect(marked(page)).toHaveText(['four', 'three']);
+  commitFile(repo, 'late.txt', 'l\n', 'late');
+  await expect(marked(page)).toHaveCount(0, { timeout: 8000 });
+});
+
+test('refuses a selection that holds a commit of another branch', async ({ page }) => {
+  const repo = named('one');
+  git(repo, 'switch', '-qc', 'other');
+  commitFile(repo, 'side.txt', 's\n', 'side');
+  const side = short(repo);
+  git(repo, 'switch', '-q', 'main');
+  commitFile(repo, 'two.txt', '2\n', 'two');
+  const before = head(repo);
+  await open(page, repo);
+  await history(page);
+  await page.getByTestId('history-scope-select').click();
+  await page.getByRole('option', { name: 'All branches' }).click();
+
+  await mark(page, side);
+  await mark(page, short(repo, 'HEAD~1'));
+  await press(page, 'history-squash-selected-button');
+
+  await expect(page.getByTestId('squash-error-dialog')).toContainText(`${side} is not a commit of main.`);
+  expect(head(repo)).toBe(before);
+});
+
+test('the selection buttons stay inside a narrow frame', async ({ page, viewport }) => {
+  test.skip((viewport?.width ?? 0) < 600, 'the size is set here, so one project is enough');
+  await page.setViewportSize({ width: 320, height: 700 });
+  const repo = named('one', 'two');
+  await open(page, repo);
+  await history(page);
+  await mark(page, short(repo));
+  await mark(page, short(repo, 'HEAD~1'));
+
+  await expect(page.getByTestId('history-squash-selected-button')).toBeInViewport({ ratio: 1 });
+  await expect(page.getByTestId('history-selection-clear-button')).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });
 
 for (const [width, height] of [[320, 700], [392, 700], [626, 700]] as const) {
