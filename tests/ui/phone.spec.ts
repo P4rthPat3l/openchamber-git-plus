@@ -97,17 +97,21 @@ test('phone sizes fit, with touch-sized rows, controls and text fields', async (
   for (const [width, height] of SIZES) {
     await page.setViewportSize({ width, height });
     await open(page, repo);
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe('16px');
 
     const utilRow = page.getByTestId('changes-file-row-unstaged-src/util.ts');
     await expect(utilRow).toBeVisible();
     await expectFits(page, width);
-    expect((await sizeOf(utilRow)).height).toBeGreaterThanOrEqual(44);
-    expect((await sizeOf(page.getByTestId('changes-file-stage-button-src/util.ts'))).height).toBeGreaterThanOrEqual(36);
-    expect((await sizeOf(page.getByTestId('changes-file-discard-button-src/util.ts'))).height).toBeGreaterThanOrEqual(36);
+    const fileRows = page.locator('[data-testid="changes-list"] .file-row');
+    const rowTop = (await sizeOf(fileRows.nth(0))).y;
+    expect((await sizeOf(utilRow)).height).toBeCloseTo(44, 0);
+    expect((await sizeOf(fileRows.nth(1))).y - rowTop).toBeCloseTo(44, 0);
+    expect((await sizeOf(page.getByTestId('changes-file-stage-button-src/util.ts'))).height).toBeCloseTo(36, 0);
+    expect((await sizeOf(page.getByTestId('changes-file-discard-button-src/util.ts'))).height).toBeCloseTo(36, 0);
 
     for (const control of [page.getByTestId('branch-menu-button'), page.getByTestId('changes-filter-button'), page.getByTestId('header-menu').getByRole('button')]) {
       const box = await sizeOf(control);
-      expect(box.height).toBeGreaterThanOrEqual(36);
+      expect(box.height).toBeCloseTo(36, 0);
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
     }
@@ -116,7 +120,7 @@ test('phone sizes fit, with touch-sized rows, controls and text fields', async (
     await expect(message).toBeVisible();
     expect(await fontSize(message)).toBeGreaterThanOrEqual(16);
     expect((await sizeOf(message)).height).toBeGreaterThanOrEqual(44);
-    expect((await sizeOf(page.getByTestId('commit-button'))).height).toBeGreaterThanOrEqual(36);
+    expect((await sizeOf(page.getByTestId('commit-button'))).height).toBeCloseTo(36, 0);
 
     await utilRow.tap();
     await expect(page.getByTestId('diff-view-unified')).toBeVisible();
@@ -144,14 +148,14 @@ test('phone sizes fit, with touch-sized rows, controls and text fields', async (
     await expectFits(page, width);
     await dialogInside(page, 'discard-dialog', width, height);
     for (const id of ['discard-dialog-cancel', 'discard-dialog-confirm']) {
-      expect((await sizeOf(page.getByTestId(id).getByRole('button'))).height).toBeGreaterThanOrEqual(36);
+      expect((await sizeOf(page.getByTestId(id).getByRole('button'))).height).toBeCloseTo(36, 0);
     }
     await page.getByTestId('discard-dialog-cancel').getByRole('button').tap();
 
     await page.getByTestId('header-menu').getByRole('button').tap();
     const menuItem = page.getByRole('menuitem').first();
     await expect(menuItem).toBeVisible();
-    expect((await sizeOf(menuItem)).height).toBeGreaterThanOrEqual(44);
+    expect((await sizeOf(menuItem)).height).toBeCloseTo(44, 0);
     await expectFits(page, width);
     await page.keyboard.press('Escape');
 
@@ -161,8 +165,8 @@ test('phone sizes fit, with touch-sized rows, controls and text fields', async (
     const branchSearch = page.getByTestId('branch-menu-search').getByRole('searchbox');
     await expect(branchSearch).not.toBeFocused();
     expect(await fontSize(branchSearch)).toBeGreaterThanOrEqual(16);
-    expect((await sizeOf(page.getByTestId('branch-menu-item-main'))).height).toBeGreaterThanOrEqual(44);
-    expect((await sizeOf(page.getByTestId('branch-menu-more-button-main'))).height).toBeGreaterThanOrEqual(36);
+    expect((await sizeOf(page.getByTestId('branch-menu-item-main'))).height).toBeCloseTo(44, 0);
+    expect((await sizeOf(page.getByTestId('branch-menu-more-button-main'))).height).toBeCloseTo(36, 0);
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('branch-menu')).toHaveCount(0);
   }
@@ -269,6 +273,63 @@ test('dialogs and fields fit a 320 px phone with 16 px text', async ({ page }) =
   await dialogInside(page, 'shortcuts-dialog', 320, 568);
   expect((await sizeOf(page.getByTestId('shortcuts-dialog-confirm').getByRole('button'))).height).toBeGreaterThanOrEqual(36);
   await page.getByTestId('shortcuts-dialog-confirm').getByRole('button').tap();
+});
+
+test('History and Compare selects open as a phone sheet and survive the keyboard', async ({ page }) => {
+  const repo = repository({ 'a.txt': 'a\n' });
+  setAuthor(repo);
+  commitFile(repo, 'b.txt', 'b\n', 'add b');
+  commitFile(repo, 'c.txt', 'c\n', 'add c');
+  git(repo, 'switch', '-qc', 'side', 'HEAD~1');
+  commitFile(repo, 'side.txt', 's\n', 'side work');
+  git(repo, 'switch', '-q', 'main');
+  await open(page, repo);
+
+  await page.getByTestId('view-tab-history').tap();
+  await expect(page.getByTestId('history-list')).toBeVisible();
+  const scope = page.getByTestId('history-scope-select');
+  await scope.getByRole('button').first().tap();
+  const dialog = page.getByTestId('history-scope-select-dialog');
+  await expect(dialog).toBeVisible();
+  const search = page.getByTestId('history-scope-select-search');
+  await expect(search).not.toBeFocused();
+  expect(await fontSize(search)).toBeGreaterThanOrEqual(16);
+  await expect(page.getByTestId('history-scope-select-option-head')).toHaveAttribute('aria-selected', 'true');
+  expect((await sizeOf(page.getByTestId('history-scope-select-option-all'))).height).toBeCloseTo(44, 0);
+
+  await search.tap();
+  await expect(search).toBeFocused();
+  const original = page.viewportSize();
+  await page.setViewportSize({ width: 360, height: 380 });
+  await expect(dialog).toBeVisible();
+  await page.getByTestId('history-scope-select-option-all').tap();
+  await expect(dialog).toHaveCount(0);
+  await expect(scope).toContainText('All branches');
+  await expect(scope.getByRole('button').first()).toBeFocused();
+  if (original) await page.setViewportSize(original);
+
+  await page.getByTestId('history-author-select').getByRole('button').first().tap();
+  await expect(page.getByTestId('history-author-select-dialog')).toBeVisible();
+  const authorSearch = page.getByTestId('history-author-select-search');
+  await expect(authorSearch).not.toBeFocused();
+  await authorSearch.fill('Test');
+  await expect(page.getByTestId('history-author-select-option-Test')).toBeVisible();
+  await page.getByTestId('history-author-select-option-Test').tap();
+  await expect(page.getByTestId('history-author-select')).toContainText('Test');
+
+  await page.getByTestId('history-time-select').getByRole('button').first().tap();
+  await expect(page.getByTestId('history-time-select-dialog')).toBeVisible();
+  await expect(page.getByTestId('history-time-select-search')).toHaveCount(0);
+  await page.getByTestId('history-time-select-close').tap();
+  await expect(page.getByTestId('history-time-select-dialog')).toHaveCount(0);
+
+  await page.getByTestId('view-tab-branch').tap();
+  const base = page.getByTestId('compare-base-select');
+  await base.getByRole('button').first().tap();
+  await expect(page.getByTestId('compare-base-select-dialog')).toBeVisible();
+  await expect(page.getByTestId('compare-base-select-search')).not.toBeFocused();
+  await page.getByTestId('compare-base-select-close').tap();
+  await expect(page.getByTestId('compare-base-select-dialog')).toHaveCount(0);
 });
 
 test('a phone in landscape keeps the list, diff and branch menu in view', async ({ page }) => {

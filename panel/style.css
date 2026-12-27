@@ -4004,25 +4004,53 @@ button.blame-run:hover {
 }
 
 /* On a touch screen the app's touch sizes: rows and options 44 px, controls 36 px, and 16 px text in fields so iOS
-   does not zoom the page when one takes focus. */
+   does not zoom the page when one takes focus. They are CSS pixels like the host's phone shell, not the desktop rem
+   scale, because the phone shell gives an extension a 16 px root instead of 14 px. */
 @media (pointer: coarse) {
+  /* The SDK's touch rules use the desktop rem scale; keep them at the same CSS pixels in the 16 px phone root. */
+  #root .oc-sdk-btn {
+    height: 36px;
+  }
+
+  #root :is(input, select).oc-sdk-input {
+    height: 40px;
+  }
+
+  #root :is(.oc-sdk-trigger, .oc-sdk-tab, .oc-sdk-popup-search .oc-sdk-input) {
+    height: 36px;
+  }
+
+  #root .oc-sdk-search-clear {
+    width: 36px;
+    height: 36px;
+  }
+
+  #root :is(.oc-sdk-row, .oc-sdk-option) {
+    min-height: 44px;
+  }
+
+  #root .oc-sdk-check {
+    min-height: 36px;
+    padding: 4px 0;
+  }
+
   #root :is(.header, .pane-tools) button.oc-sdk-btn.icon-button,
   #root :is(.header, .pane-tools) .oc-sdk-menu > .oc-sdk-btn,
   .pane-tools button.oc-sdk-btn.icon-button,
   #root .pane-tools .oc-sdk-menu > .oc-sdk-btn,
   button.oc-sdk-btn.icon-button {
-    width: calc(36rem / 14);
-    height: calc(36rem / 14);
+    width: 36px;
+    height: 36px;
   }
 
   .list {
-    scroll-padding-top: calc(44rem / 14);
+    scroll-padding-top: 44px;
   }
 
   .icon-button svg,
   .pane-tools .icon-button svg {
-    width: calc(18rem / 14);
-    height: calc(18rem / 14);
+    width: 18px;
+    height: 18px;
   }
 
   #root .branch-button,
@@ -4034,31 +4062,31 @@ button.blame-run:hover {
   .block-actions button.oc-sdk-btn.icon-button,
   .find-bar button.oc-sdk-btn.icon-button,
   .split-action button.oc-sdk-btn.icon-button {
-    min-height: calc(36rem / 14);
+    min-height: 36px;
   }
 
   .sync-button,
   .stage-button,
   .group-move {
-    padding-inline: calc(8rem / 14);
+    padding-inline: 8px;
   }
 
   .repo-publish,
   .commit-collapse-button {
-    width: calc(36rem / 14);
-    height: calc(36rem / 14);
+    width: 36px;
+    height: 36px;
   }
 
   .sync-button {
-    min-width: calc(36rem / 14);
+    min-width: 36px;
   }
 
   :is(.row-actions, .group-row) button.oc-sdk-btn.icon-button,
   .block-actions button.oc-sdk-btn.icon-button,
   .find-bar button.oc-sdk-btn.icon-button,
   .split-action button.oc-sdk-btn.icon-button {
-    width: calc(36rem / 14);
-    height: calc(36rem / 14);
+    width: 36px;
+    height: 36px;
   }
 
   .split-action button.oc-sdk-btn.icon-button {
@@ -4072,7 +4100,7 @@ button.blame-run:hover {
   .branch-row,
   .branch-pick {
     height: auto;
-    min-height: calc(44rem / 14);
+    min-height: 44px;
   }
 
   .row-open,
@@ -4086,33 +4114,33 @@ button.blame-run:hover {
 
   .commit-row {
     height: auto;
-    min-height: calc(56rem / 14);
-    padding-block: calc(6rem / 14);
+    min-height: 56px;
+    padding-block: 6px;
   }
 
   .stash-row,
   .history-newer,
   .history-file,
   .commit-collapsed {
-    min-height: calc(44rem / 14);
+    min-height: 44px;
   }
 
   .pane-header {
-    min-height: calc(44rem / 14);
+    min-height: 44px;
   }
 
   .line-bar {
-    height: calc(40rem / 14);
-    bottom: calc(2rem / 14);
-    gap: calc(2rem / 14);
-    padding-left: calc(4rem / 14);
+    height: 40px;
+    bottom: 2px;
+    gap: 2px;
+    padding-left: 4px;
   }
 
   #root .line-bar button.oc-sdk-btn.text-button {
-    height: calc(36rem / 14);
+    height: 36px;
     flex: 0 1 auto;
-    min-width: calc(36rem / 14);
-    padding-inline: calc(2rem / 14);
+    min-width: 36px;
+    padding-inline: 2px;
   }
 
   .line-bar button > span {
@@ -4123,18 +4151,18 @@ button.blame-run:hover {
   }
 
   #root .commit-split > .commit-more {
-    width: calc(36rem / 14);
+    width: 36px;
   }
 
   .resizer[data-axis='y'] {
-    height: calc(20rem / 14);
-    margin: calc(-10rem / 14) 0;
+    height: 20px;
+    margin: -10px 0;
   }
 
   .dialog {
-    width: min(calc(448rem / 14), calc(100vw - 1rem));
+    width: min(448px, calc(100vw - 1rem));
     max-height: calc(100dvh - 1rem);
-    padding: calc(16rem / 14);
+    padding: 16px;
   }
 
   #root textarea.commit-message,
@@ -4147,7 +4175,127 @@ button.blame-run:hover {
   }
 
   #root textarea.commit-message {
-    min-height: calc(44rem / 14);
+    min-height: 44px;
+  }
+
+  .touch-select-dialog[open] {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: none;
+    max-height: calc(100dvh - 8px);
+    margin: auto 0 0;
+    padding: 0;
+    overflow: hidden;
+    border-radius: 16px 16px 0 0;
+  }
+
+  .touch-select-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    flex: none;
+    padding: 4px 8px 0 16px;
+  }
+
+  .touch-select-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font-size: var(--text-label);
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .touch-select-close {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 6px;
+    color: var(--oc-muted);
+  }
+
+  .touch-select-close svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .touch-select-search {
+    flex: none;
+    padding: 0 12px 8px;
+  }
+
+  .touch-select-search .oc-sdk-input {
+    width: 100%;
+  }
+
+  .touch-select-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-height: 0;
+    padding: 4px 8px 12px;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  .touch-select-option {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    color: var(--oc-fg);
+    font-size: var(--text-label);
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  .touch-select-option[aria-selected='true'] {
+    background-color: var(--oc-selection);
+  }
+
+  .touch-select-option-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .touch-select-option-hint {
+    flex: none;
+    color: var(--oc-muted);
+    font-size: var(--text-micro);
+  }
+
+  .touch-select-check {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    color: var(--oc-primary);
+  }
+
+  .touch-select-check svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .touch-select-empty {
+    padding: 16px 8px;
+    color: var(--oc-muted);
+    font-size: var(--text-meta);
+    text-align: center;
   }
 }
 

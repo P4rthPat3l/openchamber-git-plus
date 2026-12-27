@@ -34,7 +34,8 @@ const shared = {
   font: 'Inter, system-ui, sans-serif',
   mono: 'ui-monospace, "JetBrains Mono", monospace',
   radius: '8px',
-  fontSize: '14px',
+  // OpenChamber's phone shell sets its body text to 1rem (16px) and passes that as the frame root.
+  fontSize: window.matchMedia('(pointer: coarse)').matches ? '16px' : '14px',
   primary: '#da7c47',
   success: '#76ad4f',
   warning: '#c67f13',
