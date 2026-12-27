@@ -6,7 +6,7 @@ import type { BranchesAnswer, LogCommit, LogRequest } from '../../contract.ts';
 import { PathLabel } from '../changes/labels.tsx';
 import type { Repo } from '../changes/rows.ts';
 import { blockedBy } from '../commands.ts';
-import { ContextMenu, type MenuAt } from '../ContextMenu.tsx';
+import { ContextMenu, longPressMenu, type MenuAt } from '../ContextMenu.tsx';
 import { FileIcon } from '../icons/FileIcon.tsx';
 import { formatNumber, t } from '../i18n.ts';
 import { Button, Empty, IconButton, SearchField, Select, Spinner } from '../kit.tsx';
@@ -375,6 +375,7 @@ export function HistoryList(props: {
                     aria-pressed={marked.size > 0 ? marked.has(row.key) : undefined}
                     title={row.commit.subject}
                     onClick={(event) => pick(row.commit, event)}
+                    {...longPressMenu((x, y, origin) => openMenu(row.commit, x, y, origin))}
                     onContextMenu={(event) => {
                       event.preventDefault();
                       openMenu(row.commit, event.clientX, event.clientY, event.currentTarget);

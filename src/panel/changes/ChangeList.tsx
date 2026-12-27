@@ -17,7 +17,7 @@ import { defaultRangeExtractor, useVirtualizer, type Range } from '@tanstack/rea
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from 'react';
 import type { RepoState } from '../../contract.ts';
 import { fileCountLabel, type Actions, type Target } from '../actions.ts';
-import { ContextMenu, type MenuAt, type MenuItem } from '../ContextMenu.tsx';
+import { ContextMenu, longPressMenu, type MenuAt, type MenuItem } from '../ContextMenu.tsx';
 import { sideLabels } from '../conflicts/labels.ts';
 import { formatNumber, t } from '../i18n.ts';
 import { FileIcon } from '../icons/FileIcon.tsx';
@@ -534,6 +534,7 @@ function Row({ row, ...props }: { row: ListRow } & RowProps) {
         title={file.kind === 'nested' ? t('changes.nestedRepoTitle', { path: file.path }) : file.origPath ? `${file.origPath} → ${file.path}` : file.path}
         data-testid={`changes-file-row-${group}-${row.id}`}
         onClick={(event) => props.onPick(row, event)}
+        {...longPressMenu((x, y, origin) => props.onMenu(row, x, y, origin))}
         onKeyDown={(event) => {
           if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
             event.preventDefault();

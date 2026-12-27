@@ -15,7 +15,8 @@
         "id": "git-plus",
         "name": "Git+",
         "icon": "git-branch",
-        "entry": "panel/index.html"
+        "entry": "panel/index.html",
+        "mobile": true
       },
       "page": true,
       "service": {

@@ -4,7 +4,7 @@ import type { Stash, StashFile } from '../contract.ts';
 import { DiffCount, PathLabel, StatusLetter } from './changes/labels.tsx';
 import type { Repo } from './changes/rows.ts';
 import { blockedBy, type Commands } from './commands.ts';
-import { ContextMenu, type MenuAt } from './ContextMenu.tsx';
+import { ContextMenu, longPressMenu, type MenuAt } from './ContextMenu.tsx';
 import { FileIcon } from './icons/FileIcon.tsx';
 import { ago } from './history/labels.tsx';
 import { t } from './i18n.ts';
@@ -120,6 +120,7 @@ export function StashList(props: {
                   data-testid={`stash-toggle-${index}`}
                   title={stash.message}
                   onClick={() => void toggle(stash.oid)}
+                  {...longPressMenu((x, y, origin) => openMenu(stash, index, x, y, origin))}
                   onContextMenu={(event) => {
                     event.preventDefault();
                     openMenu(stash, index, event.clientX, event.clientY, event.currentTarget);

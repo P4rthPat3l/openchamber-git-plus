@@ -1,0 +1,359 @@
+import type { Locator, Page } from '@playwright/test';
+import { git, repository, setAuthor, write } from '../service/harness.ts';
+import { commitFile, expect, open, test } from './fixtures.ts';
+
+const SIZES = [
+  [320, 568],
+  [360, 740],
+  [390, 844],
+] as const;
+
+/** `src/app.ts` is partly staged, `src/util.ts` and `notes.txt` only changed on disk. */
+function changedRepository(): string {
+  const body = Array.from({ length: 30 }, (_, index) => `const value${index} = ${index};`).join('\n');
+  const repo = repository({ 'src/app.ts': `${body}\n`, 'src/util.ts': 'export const one = 1;\n' });
+  write(repo, 'src/app.ts', `${body}\nconst staged = true;\n`);
+  git(repo, 'add', 'src/app.ts');
+  write(repo, 'src/app.ts', `${body.replace('value2 = 2;', 'value2 = 200;')}\nconst staged = true;\n`);
+  write(repo, 'src/util.ts', 'export const one = 2;\n');
+  write(repo, 'notes.txt', 'remember\n');
+  return repo;
+}
+
+/** `main` and `side` changed the same lines of `merge.ts`, so `main` is stopped on a conflict. */
+function mergingRepository(): string {
+  const lines = (changed: Record<number, string> = {}) =>
+    `${Array.from({ length: 30 }, (_, index) => changed[index + 1] ?? `const line${index + 1} = ${index + 1};`).join('\n')}\n`;
+  const repo = repository({ 'merge.ts': lines() });
+  setAuthor(repo);
+  git(repo, 'switch', '-qc', 'side');
+  commitFile(repo, 'merge.ts', lines({ 3: '// side one', 20: '// side two' }), 'on side');
+  git(repo, 'switch', '-q', 'main');
+  commitFile(repo, 'merge.ts', lines({ 3: '// main one', 20: '// main two' }), 'on main');
+  git(repo, 'merge', 'side');
+  return repo;
+}
+
+async function sizeOf(locator: Locator) {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error('the control is not visible');
+  return box;
+}
+
+async function fontSize(locator: Locator) {
+  return locator.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize));
+}
+
+/** No sideways scrolling, and no control outside the frame except inside a diff that scrolls sideways. */
+async function expectFits(page: Page, width: number) {
+  const layout = await page.evaluate((expected) => {
+    const outside: string[] = [];
+    for (const element of document.querySelectorAll<HTMLElement>(
+      'button, [role="button"], input, select, textarea, [role="menuitem"], [role="menuitemcheckbox"], [role="option"], [role="tab"]',
+    )) {
+      const rect = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      if (rect.width === 0 || rect.height === 0 || style.visibility === 'hidden' || style.display === 'none') continue;
+      if (rect.right <= expected + 1 && rect.left >= -1) continue;
+      if (element.closest('.code, .conflict-code, .side-scroll, .conflict-rows')) continue;
+      const name = element.dataset.testid || element.getAttribute('aria-label') || element.textContent?.trim().slice(0, 30) || element.tagName;
+      outside.push(`${name} ${Math.round(rect.left)}..${Math.round(rect.right)}`);
+    }
+    return {
+      innerWidth: window.innerWidth,
+      scrollWidth: document.documentElement.scrollWidth,
+      visualWidth: Math.round(window.visualViewport?.width ?? window.innerWidth),
+      outside: outside.slice(0, 8),
+    };
+  }, width);
+  expect(layout.innerWidth).toBeLessThanOrEqual(width);
+  expect(layout.scrollWidth).toBeLessThanOrEqual(width);
+  expect(layout.visualWidth).toBeLessThanOrEqual(width);
+  expect(layout.outside).toEqual([]);
+}
+
+async function dialogInside(page: Page, testId: string, width: number, height: number) {
+  const box = await sizeOf(page.getByTestId(testId));
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+  expect(box.y + box.height).toBeLessThanOrEqual(height + 1);
+}
+
+async function longPress(page: Page, locator: Locator) {
+  const point = await locator.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  });
+  const touch = { pointerId: 1, pointerType: 'touch', isPrimary: true, clientX: point.x, clientY: point.y };
+  await locator.dispatchEvent('pointerdown', { ...touch, button: 0, buttons: 1 });
+  await page.waitForTimeout(600);
+  await locator.dispatchEvent('pointerup', { ...touch, button: 0, buttons: 0 });
+  return point;
+}
+
+test('phone sizes fit, with touch-sized rows, controls and text fields', async ({ page }) => {
+  const repo = changedRepository();
+  for (const [width, height] of SIZES) {
+    await page.setViewportSize({ width, height });
+    await open(page, repo);
+
+    const utilRow = page.getByTestId('changes-file-row-unstaged-src/util.ts');
+    await expect(utilRow).toBeVisible();
+    await expectFits(page, width);
+    expect((await sizeOf(utilRow)).height).toBeGreaterThanOrEqual(44);
+    expect((await sizeOf(page.getByTestId('changes-file-stage-button-src/util.ts'))).height).toBeGreaterThanOrEqual(36);
+    expect((await sizeOf(page.getByTestId('changes-file-discard-button-src/util.ts'))).height).toBeGreaterThanOrEqual(36);
+
+    for (const control of [page.getByTestId('branch-menu-button'), page.getByTestId('changes-filter-button'), page.getByTestId('header-menu').getByRole('button')]) {
+      const box = await sizeOf(control);
+      expect(box.height).toBeGreaterThanOrEqual(36);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+    }
+
+    const message = page.getByTestId('commit-message');
+    await expect(message).toBeVisible();
+    expect(await fontSize(message)).toBeGreaterThanOrEqual(16);
+    expect((await sizeOf(message)).height).toBeGreaterThanOrEqual(44);
+    expect((await sizeOf(page.getByTestId('commit-button'))).height).toBeGreaterThanOrEqual(36);
+
+    await utilRow.tap();
+    await expect(page.getByTestId('diff-view-unified')).toBeVisible();
+    await expectFits(page, width);
+    expect((await sizeOf(page.getByTestId('diff-back-button'))).height).toBeGreaterThanOrEqual(36);
+    expect((await sizeOf(page.getByTestId('diff-stage-button'))).height).toBeGreaterThanOrEqual(36);
+    await expect(page.locator('.block-actions').first()).toHaveCSS('opacity', '1');
+    expect((await sizeOf(page.locator('[data-testid^="diff-block-stage-button-"]').first())).height).toBeGreaterThanOrEqual(36);
+
+    await page.locator('[data-testid="diff-view-unified"] [data-testid^="diff-line-old-"]').first().tap();
+    await expect(page.getByTestId('diff-line-bar')).toBeVisible();
+    await expectFits(page, width);
+    for (const id of ['diff-line-stage-button', 'diff-line-discard-button', 'diff-line-clear-button']) {
+      const box = await sizeOf(page.getByTestId(id));
+      expect(box.height).toBeGreaterThanOrEqual(36);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+    }
+    await page.getByTestId('diff-line-clear-button').tap();
+    await page.getByTestId('diff-back-button').tap();
+    await expect(utilRow).toBeVisible();
+
+    await page.getByTestId('changes-file-discard-button-src/util.ts').tap();
+    await expect(page.getByTestId('discard-dialog')).toBeVisible();
+    await expectFits(page, width);
+    await dialogInside(page, 'discard-dialog', width, height);
+    for (const id of ['discard-dialog-cancel', 'discard-dialog-confirm']) {
+      expect((await sizeOf(page.getByTestId(id).getByRole('button'))).height).toBeGreaterThanOrEqual(36);
+    }
+    await page.getByTestId('discard-dialog-cancel').getByRole('button').tap();
+
+    await page.getByTestId('header-menu').getByRole('button').tap();
+    const menuItem = page.getByRole('menuitem').first();
+    await expect(menuItem).toBeVisible();
+    expect((await sizeOf(menuItem)).height).toBeGreaterThanOrEqual(44);
+    await expectFits(page, width);
+    await page.keyboard.press('Escape');
+
+    await page.getByTestId('branch-menu-button').tap();
+    await expect(page.getByTestId('branch-menu')).toBeVisible();
+    await expectFits(page, width);
+    const branchSearch = page.getByTestId('branch-menu-search').getByRole('searchbox');
+    await expect(branchSearch).not.toBeFocused();
+    expect(await fontSize(branchSearch)).toBeGreaterThanOrEqual(16);
+    expect((await sizeOf(page.getByTestId('branch-menu-item-main'))).height).toBeGreaterThanOrEqual(44);
+    expect((await sizeOf(page.getByTestId('branch-menu-more-button-main'))).height).toBeGreaterThanOrEqual(36);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('branch-menu')).toHaveCount(0);
+  }
+});
+
+test('selects a line, stages a block and commits with taps on a phone', async ({ page }) => {
+  const repo = repository({ 'src/app.ts': 'one\ntwo\nthree\n' });
+  write(repo, 'src/app.ts', 'one\nTWO\nthree\n');
+  write(repo, 'notes.txt', 'remember\n');
+  await open(page, repo);
+
+  await page.getByTestId('changes-file-row-unstaged-src/app.ts').tap();
+  await expect(page.getByTestId('diff-view-unified')).toContainText('TWO');
+
+  await page.locator('[data-testid="diff-view-unified"] [data-testid^="diff-line-old-"]').first().tap();
+  await expect(page.getByTestId('diff-line-stage-button')).toBeVisible();
+  await page.getByTestId('diff-line-clear-button').tap();
+  await expect(page.getByTestId('diff-line-bar')).toHaveCount(0);
+
+  await page.locator('[data-testid^="diff-block-stage-button-"]').first().tap();
+  await expect(page.getByTestId('changes-file-row-staged-src/app.ts')).toBeVisible();
+  expect(git(repo, 'diff', '--cached', '--name-only').trim()).toBe('src/app.ts');
+
+  const message = page.getByTestId('commit-message');
+  await expect(message).toBeVisible();
+  expect(await fontSize(message)).toBeGreaterThanOrEqual(16);
+  await message.fill('phone commit');
+  await page.getByTestId('commit-button').tap();
+  await expect.poll(() => git(repo, 'log', '-1', '--pretty=%s').trim()).toBe('phone commit');
+
+  await page.getByTestId('changes-file-stage-button-notes.txt').tap();
+  await expect(page.getByTestId('changes-file-row-staged-notes.txt')).toBeVisible();
+  expect(git(repo, 'diff', '--cached', '--name-only').trim()).toBe('notes.txt');
+});
+
+test('a conflict can be chosen and typed in a 320 px phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await open(page, mergingRepository());
+
+  await page.getByTestId('changes-file-row-conflicted-merge.ts').tap();
+  await expect(page.getByTestId('conflict-pane')).toBeVisible();
+  await expectFits(page, 320);
+
+  const choice = page.getByTestId('conflict-pick-current-button-1');
+  expect((await sizeOf(choice)).height).toBeGreaterThanOrEqual(36);
+  await choice.tap();
+  await expect(page.getByTestId('conflict-result-1')).toContainText('// main one');
+
+  await page.getByTestId('conflict-edit-button-1').tap();
+  const textarea = page.getByTestId('conflict-textarea-1');
+  await expect(textarea).toBeVisible();
+  expect(await fontSize(textarea)).toBeGreaterThanOrEqual(16);
+  await expectFits(page, 320);
+
+  await page.getByTestId('conflict-back-button').tap();
+  await expect(page.getByTestId('changes-file-row-conflicted-merge.ts')).toBeVisible();
+});
+
+test('a held tap opens a file menu, and the next tap still opens the diff', async ({ page }) => {
+  const repo = repository({ 'a.txt': 'a\n' });
+  write(repo, 'a.txt', 'b\n');
+  write(repo, 'new.txt', 'n\n');
+  await open(page, repo);
+
+  const row = page.getByTestId('changes-file-row-unstaged-new.txt');
+  await expect(row).toBeVisible();
+  const point = await longPress(page, row);
+  // A browser fires a click after lifting the finger; it must not also open the diff.
+  await row.dispatchEvent('click', { button: 0, clientX: point.x, clientY: point.y });
+  await expect(page.getByTestId('context-menu')).toBeVisible();
+  await expect(page.getByTestId('diff-view-unified')).toHaveCount(0);
+  await expectFits(page, 360);
+
+  await page.getByTestId('context-menu-copy-button').tap();
+  await expect.poll(() => page.evaluate(() => window.harness.clipboard)).toEqual(['new.txt']);
+  await expect(page.getByTestId('context-menu')).toHaveCount(0);
+
+  await row.tap();
+  await expect(page.getByTestId('diff-view-unified')).toContainText('n');
+});
+
+test('dialogs and fields fit a 320 px phone with 16 px text', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await open(page, repository({ 'a.txt': 'a\n' }));
+
+  await page.getByTestId('branch-menu-button').tap();
+  await expect(page.getByTestId('branch-menu')).toBeVisible();
+  const search = page.getByTestId('branch-menu-search').getByRole('searchbox');
+  await expect(search).not.toBeFocused();
+  expect(await fontSize(search)).toBeGreaterThanOrEqual(16);
+  await page.getByTestId('branch-menu-create-button').tap();
+
+  await expect(page.getByTestId('create-branch-dialog')).toBeVisible();
+  await expectFits(page, 320);
+  await dialogInside(page, 'create-branch-dialog', 320, 568);
+  expect(await fontSize(page.getByTestId('create-branch-dialog-field-name'))).toBeGreaterThanOrEqual(16);
+  expect((await sizeOf(page.getByTestId('create-branch-dialog-confirm').getByRole('button'))).height).toBeGreaterThanOrEqual(36);
+  await page.getByTestId('create-branch-dialog-cancel').getByRole('button').tap();
+
+  await page.getByTestId('header-menu').getByRole('button').tap();
+  await page.getByRole('menuitem', { name: 'Keyboard shortcuts' }).tap();
+  await expect(page.getByTestId('shortcuts-dialog')).toBeVisible();
+  await expectFits(page, 320);
+  await dialogInside(page, 'shortcuts-dialog', 320, 568);
+  expect((await sizeOf(page.getByTestId('shortcuts-dialog-confirm').getByRole('button'))).height).toBeGreaterThanOrEqual(36);
+  await page.getByTestId('shortcuts-dialog-confirm').getByRole('button').tap();
+});
+
+test('a phone in landscape keeps the list, diff and branch menu in view', async ({ page }) => {
+  const repo = changedRepository();
+  await page.setViewportSize({ width: 740, height: 360 });
+  await open(page, repo);
+  await expectFits(page, 740);
+
+  await page.getByTestId('changes-file-row-unstaged-src/util.ts').tap();
+  await expect(page.getByTestId('diff-view-unified')).toBeVisible();
+  await expect(page.getByTestId('diff-back-button')).toHaveCount(0);
+  await expect(page.getByTestId('changes-list')).toBeVisible();
+  await expectFits(page, 740);
+
+  await page.getByTestId('branch-menu-button').tap();
+  await expect(page.getByTestId('branch-menu')).toBeVisible();
+  await expectFits(page, 740);
+  await page.keyboard.press('Escape');
+
+  await page.setViewportSize({ width: 568, height: 320 });
+  await open(page, repo);
+  await expectFits(page, 568);
+  await page.getByTestId('changes-file-row-unstaged-src/util.ts').tap();
+  await expect(page.getByTestId('diff-view-unified')).toBeVisible();
+  await expectFits(page, 568);
+  await page.getByTestId('diff-back-button').tap();
+});
+
+test('a phone runs Git+ inside the sandboxed host frame', async ({ page }) => {
+  const repo = changedRepository();
+  await page.goto(`/framed?dir=${encodeURIComponent(repo)}`);
+  const frame = page.frameLocator('iframe');
+  const row = frame.getByTestId('changes-file-row-unstaged-src/util.ts');
+  await expect(row).toBeVisible();
+
+  const iframe = await sizeOf(page.locator('iframe'));
+  expect(iframe.width).toBe(360);
+  expect(iframe.height).toBe(740);
+  const hostMatch = await frame.locator('html').evaluate(() => ({
+    innerWidth: window.innerWidth,
+    scrollWidth: document.documentElement.scrollWidth,
+    coarse: window.matchMedia('(pointer: coarse)').matches,
+    noHover: window.matchMedia('(hover: none)').matches,
+  }));
+  expect(hostMatch.innerWidth).toBe(360);
+  expect(hostMatch.scrollWidth).toBeLessThanOrEqual(360);
+  expect(hostMatch.coarse).toBe(true);
+  expect(hostMatch.noHover).toBe(true);
+  expect((await sizeOf(row)).height).toBeGreaterThanOrEqual(44);
+
+  await row.tap();
+  await expect(frame.getByTestId('diff-view-unified')).toBeVisible();
+  await frame.locator('[data-testid="diff-view-unified"] [data-testid^="diff-line-old-"]').first().tap();
+  await expect(frame.getByTestId('diff-line-bar')).toBeVisible();
+  await frame.getByTestId('diff-line-clear-button').tap();
+  await frame.getByTestId('diff-back-button').tap();
+  await expect(row).toBeVisible();
+
+  await frame.getByTestId('branch-menu-button').tap();
+  await expect(frame.getByTestId('branch-menu')).toBeVisible();
+  const search = frame.getByTestId('branch-menu-search').getByRole('searchbox');
+  await expect(search).not.toBeFocused();
+  expect(await fontSize(search)).toBeGreaterThanOrEqual(16);
+});
+
+test('long translations keep diff tools and line actions in a 320 px phone', async ({ page }) => {
+  const repo = repository({ 'src/app.ts': 'one\ntwo\nthree\n' });
+  write(repo, 'src/app.ts', 'one\nTWO\nthree\n');
+  await page.setViewportSize({ width: 320, height: 568 });
+
+  for (const locale of ['de', 'it']) {
+    await page.goto(`/?locale=${locale}&dir=${encodeURIComponent(repo)}`);
+    await page.getByTestId('changes-file-row-unstaged-src/app.ts').tap();
+    await expect(page.getByTestId('diff-view-unified')).toBeVisible();
+    await expectFits(page, 320);
+
+    await page.locator('[data-testid="diff-view-unified"] [data-testid^="diff-line-old-"]').first().tap();
+    await expect(page.getByTestId('diff-line-bar')).toBeVisible();
+    await expectFits(page, 320);
+    for (const id of ['diff-line-stage-button', 'diff-line-discard-button', 'diff-line-clear-button']) {
+      const box = await sizeOf(page.getByTestId(id));
+      expect(box.height).toBeGreaterThanOrEqual(36);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(321);
+    }
+    await page.getByTestId('diff-line-clear-button').tap();
+  }
+});

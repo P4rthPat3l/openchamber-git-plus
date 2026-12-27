@@ -148,7 +148,9 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
     // A low frame has no room below the button, so the menu moves up over it.
     element.style.top = `${Math.max(4, Math.min(box.bottom + 4, window.innerHeight - 240))}px`;
     element.style.maxHeight = `${window.innerHeight - element.offsetTop - 4}px`;
-    element.querySelector('input')?.focus();
+    // On a phone the search keyboard would cover the branch list before it is seen.
+    if (window.matchMedia('(pointer: fine)').matches) element.querySelector('input')?.focus();
+    else element.focus({ preventScroll: true });
   }, [origin]);
 
   useEffect(() => {
@@ -297,6 +299,7 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
       role="dialog"
       aria-label={t('branches.aria', { name: repo.name })}
       data-testid="branch-menu"
+      tabIndex={-1}
       ref={menu}
       onKeyDown={(event) => {
         // The menu can be drawn inside the list, whose own keys would move to another file.

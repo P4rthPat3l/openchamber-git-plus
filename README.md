@@ -6,7 +6,7 @@ A Git client inside [OpenChamber](https://github.com/openchamber/openchamber). R
 
 ## Requirements
 
-- OpenChamber 2.7.0 or later
+- OpenChamber 2.7.0 or later. The phone app needs 2.7.1 or later for the Git+ workspace tab and page.
 - Git 2.30 or later on the computer that runs OpenChamber
 
 Git+ was used and checked by hand on Linux. On macOS and Windows only its Git operations have automated tests, and nobody has checked the screens there yet. Reports are welcome.
@@ -25,6 +25,7 @@ Choose a project in OpenChamber, then open Git+ in one of two places:
 
 - Git+ under Pages in the left sidebar has the full workspace, with the file list beside the diff. In OpenChamber 2.7.0 it is in the `⋯` menu of that sidebar instead.
 - The second branch icon in the bar on the right opens Git+ as a panel beside your chat. The first one is OpenChamber's own Git tab. The number on the Git+ icon is how many files are changed. It appears once the panel has loaded, and opening the panel clears it.
+- In the phone app, open the workspace panel and choose the Git+ tab beside OpenChamber's Git tab. The full workspace page is under More in the sessions list. On a phone a diff replaces the list, with a Back button, and a rotated landscape screen shows both when it has room.
 
 Select a file to see its diff. In the side by side view, `«` stages a block and `»` discards it. In a staged file `»` unstages it. To act on single lines, click their numbers, and Shift click to take a range. Write a message and press Ctrl or Cmd plus Enter to commit. The commit form folds into one row while nothing is staged or written.
 
@@ -91,7 +92,7 @@ git config --global core.sshCommand C:/Windows/System32/OpenSSH/ssh.exe
 - Commits can be edited only while they are on no remote branch, up to 100 at a time and not across a merge. Only the last commit can take in more changes, with Amend last commit. There is no splitting of a commit, tag management or Git LFS support.
 - Amend last commit is not offered when the open folder holds several repositories. Commit on a new branch is offered only for one repository.
 - Git+ does not create pull requests. Commit on a new branch opens the link the remote printed when the push included one.
-- The phone app has no layout for Git+.
+- On a touch screen several files or commits cannot be selected together.
 - Git+ is in English only.
 - If a program outside Git+ is using the repository, an action can fail with a message about `index.lock`. Try it again when that program is done.
 

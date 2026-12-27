@@ -69,6 +69,11 @@ body,
   scrollbar-gutter: auto;
 }
 
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
   overflow: hidden;
   background: var(--oc-bg);
@@ -83,6 +88,8 @@ button {
   font: inherit;
   text-align: left;
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 
 /* The app shows keyboard focus as the hover fill, without a ring. */
@@ -210,6 +217,7 @@ button.oc-sdk-btn.icon-button[aria-pressed='true'] {
 /* Docked at the bottom the frame can be 160 px high. The menu scrolls there instead of running out of it. */
 #root .header .oc-sdk-popup {
   max-height: calc(100vh - 3.25rem);
+  max-height: calc(100dvh - 3.25rem);
 }
 
 /* Tooltips read the button's own label. */
@@ -330,6 +338,7 @@ button.oc-sdk-btn.icon-button[aria-pressed='true'] {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .footer {
@@ -443,6 +452,9 @@ button.oc-sdk-btn.icon-button[aria-pressed='true'] {
   flex: 1;
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
+  /* A group header stays over the rows while they scroll, so bring a row to the focus below it. */
+  scroll-padding-top: calc(34rem / 14);
 }
 
 .list-changes {
@@ -1335,6 +1347,7 @@ button.oc-sdk-btn.icon-button[aria-pressed='true'] {
   font-variant-ligatures: none;
   line-height: 2;
   tab-size: 2;
+  overscroll-behavior: contain;
 }
 
 .code-line {
@@ -1988,6 +2001,13 @@ button.line-pick:focus-visible {
   border-top-color: transparent;
 }
 
+/* A low frame leaves the list at least room for its group heading and a row or two. */
+@media (min-height: 301px) {
+  .commit {
+    max-height: min(60%, calc(100% - 230px));
+  }
+}
+
 .commit-head {
   display: flex;
   align-items: center;
@@ -2373,6 +2393,10 @@ button.line-pick:focus-visible {
   width: min(calc(320rem / 14), calc(100vw - 8px));
   min-height: 0;
   overflow: hidden;
+}
+
+#root .branch-menu:focus {
+  outline: none;
 }
 
 .branch-menu > :not(.branch-list) {
@@ -3571,6 +3595,7 @@ pre.dialog-list {
   max-height: calc(100dvh - 2rem);
   padding: calc(20rem / 14);
   overflow: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--edge);
   border-radius: 12px;
   background: var(--oc-bg);
@@ -3975,5 +4000,162 @@ button.blame-run:hover {
   .edit-row-note,
   #root textarea.edit-row-message {
     grid-column: 2 / -1;
+  }
+}
+
+/* On a touch screen the app's touch sizes: rows and options 44 px, controls 36 px, and 16 px text in fields so iOS
+   does not zoom the page when one takes focus. */
+@media (pointer: coarse) {
+  #root :is(.header, .pane-tools) button.oc-sdk-btn.icon-button,
+  #root :is(.header, .pane-tools) .oc-sdk-menu > .oc-sdk-btn,
+  .pane-tools button.oc-sdk-btn.icon-button,
+  #root .pane-tools .oc-sdk-menu > .oc-sdk-btn,
+  button.oc-sdk-btn.icon-button {
+    width: calc(36rem / 14);
+    height: calc(36rem / 14);
+  }
+
+  .list {
+    scroll-padding-top: calc(44rem / 14);
+  }
+
+  .icon-button svg,
+  .pane-tools .icon-button svg {
+    width: calc(18rem / 14);
+    height: calc(18rem / 14);
+  }
+
+  #root .branch-button,
+  .sync-button,
+  .repo-branch-button,
+  .stage-button,
+  .commit-collapse-button,
+  .group-move,
+  .block-actions button.oc-sdk-btn.icon-button,
+  .find-bar button.oc-sdk-btn.icon-button,
+  .split-action button.oc-sdk-btn.icon-button {
+    min-height: calc(36rem / 14);
+  }
+
+  .sync-button,
+  .stage-button,
+  .group-move {
+    padding-inline: calc(8rem / 14);
+  }
+
+  .repo-publish,
+  .commit-collapse-button {
+    width: calc(36rem / 14);
+    height: calc(36rem / 14);
+  }
+
+  .sync-button {
+    min-width: calc(36rem / 14);
+  }
+
+  :is(.row-actions, .group-row) button.oc-sdk-btn.icon-button,
+  .block-actions button.oc-sdk-btn.icon-button,
+  .find-bar button.oc-sdk-btn.icon-button,
+  .split-action button.oc-sdk-btn.icon-button {
+    width: calc(36rem / 14);
+    height: calc(36rem / 14);
+  }
+
+  .split-action button.oc-sdk-btn.icon-button {
+    margin-top: 0;
+  }
+
+  .group-row,
+  .repo-row,
+  .file-row,
+  .tree-row,
+  .branch-row,
+  .branch-pick {
+    height: auto;
+    min-height: calc(44rem / 14);
+  }
+
+  .row-open,
+  .tree-row,
+  .commit-row,
+  .stash-row,
+  .branch-pick {
+    -webkit-touch-callout: none;
+    user-select: none;
+  }
+
+  .commit-row {
+    height: auto;
+    min-height: calc(56rem / 14);
+    padding-block: calc(6rem / 14);
+  }
+
+  .stash-row,
+  .history-newer,
+  .history-file,
+  .commit-collapsed {
+    min-height: calc(44rem / 14);
+  }
+
+  .pane-header {
+    min-height: calc(44rem / 14);
+  }
+
+  .line-bar {
+    height: calc(40rem / 14);
+    bottom: calc(2rem / 14);
+    gap: calc(2rem / 14);
+    padding-left: calc(4rem / 14);
+  }
+
+  #root .line-bar button.oc-sdk-btn.text-button {
+    height: calc(36rem / 14);
+    flex: 0 1 auto;
+    min-width: calc(36rem / 14);
+    padding-inline: calc(2rem / 14);
+  }
+
+  .line-bar button > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  #root .commit-split > .commit-more {
+    width: calc(36rem / 14);
+  }
+
+  .resizer[data-axis='y'] {
+    height: calc(20rem / 14);
+    margin: calc(-10rem / 14) 0;
+  }
+
+  .dialog {
+    width: min(calc(448rem / 14), calc(100vw - 1rem));
+    max-height: calc(100dvh - 1rem);
+    padding: calc(16rem / 14);
+  }
+
+  #root textarea.commit-message,
+  #root textarea.conflict-text,
+  #root textarea.edit-row-message,
+  #root .dialog-field textarea.oc-sdk-input,
+  #root .dialog-field input.oc-sdk-input,
+  #root .dialog-field select.oc-sdk-input {
+    font-size: max(16px, var(--text-label));
+  }
+
+  #root textarea.commit-message {
+    min-height: calc(44rem / 14);
+  }
+}
+
+/* On a phone a narrow diff shows Stage and Unstage as the icon alone, like the other diff tools. */
+@media (pointer: coarse) {
+  @container (max-width: 480px) {
+    .stage-word {
+      display: none;
+    }
   }
 }

@@ -1,15 +1,73 @@
 import { moveListSelection, navigationKey } from '@openchamber/sdk/ui';
-import { Fragment, useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent } from 'react';
 import { t } from './i18n.ts';
 
 export type MenuItem = { id: string; /** A line sets it and what follows apart. */ startsGroup?: boolean; label: string; /** Such as why the item is off. */ hint?: string; /** Set for a setting that the item turns on and off. */ isChecked?: boolean; /** The key that does the same, shown beside the label. */ shortcut?: string; testId: string; isDestructive?: boolean; isDisabled?: boolean; onPick: () => void };
 /** `origin` gets the focus back. */
 export type MenuAt = { x: number; y: number; /** `y` is where it ends, for a button at the bottom of the frame. */ isAbove?: boolean; origin: HTMLElement; items: MenuItem[] };
 
-/** Opens a menu from a row by right click, or by the keys for one. */
+const LONG_PRESS_MS = 500;
+const MOVE_TOLERANCE_PX = 10;
+
+let press: { timer: number; x: number; y: number } | undefined;
+
+const cancelPress = () => {
+  if (press) window.clearTimeout(press.timer);
+  press = undefined;
+};
+
+/** A lift after a long press fires no click, so the row does not act on the same gesture. */
+const swallowNextClick = () => {
+  let timer = 0;
+  const disarm = () => {
+    window.clearTimeout(timer);
+    window.removeEventListener('click', swallow, true);
+    window.removeEventListener('pointerdown', disarm, true);
+    window.removeEventListener('pointerup', release, true);
+  };
+  const swallow = (event: MouseEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    disarm();
+  };
+  const release = () => {
+    timer = window.setTimeout(disarm, 400);
+  };
+  window.addEventListener('click', swallow, true);
+  window.addEventListener('pointerdown', disarm, true);
+  window.addEventListener('pointerup', release, true);
+};
+
+/** Opens a row's menu while a finger stays on it. A scroll or drag cancels it. */
+export function longPressMenu(open: (x: number, y: number, origin: HTMLElement) => void) {
+  return {
+    onPointerDown: (event: PointerEvent<HTMLElement>) => {
+      cancelPress();
+      if (event.pointerType === 'mouse' || event.button !== 0) return;
+      const control = event.target instanceof Element ? event.target.closest('button, a, input') : null;
+      if (control && control !== event.currentTarget) return;
+      const origin = event.currentTarget;
+      const { clientX: x, clientY: y } = event;
+      const timer = window.setTimeout(() => {
+        press = undefined;
+        swallowNextClick();
+        open(x, y, origin);
+      }, LONG_PRESS_MS);
+      press = { timer, x, y };
+    },
+    onPointerMove: (event: PointerEvent<HTMLElement>) => {
+      if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > MOVE_TOLERANCE_PX) cancelPress();
+    },
+    onPointerUp: cancelPress,
+    onPointerCancel: cancelPress,
+    onPointerLeave: cancelPress,
+  };
+}
+
+/** Opens a menu from a row by right click, a long press, or the keys for one. */
 export function menuProps(open: (x: number, y: number, origin: HTMLElement) => void) {
   return {
-    onContextMenu: (event: MouseEvent<HTMLElement>) => {
+    onContextMenu: (event: ReactMouseEvent<HTMLElement>) => {
       event.preventDefault();
       open(event.clientX, event.clientY, event.currentTarget);
     },
@@ -19,6 +77,7 @@ export function menuProps(open: (x: number, y: number, origin: HTMLElement) => v
       const box = event.currentTarget.getBoundingClientRect();
       open(box.left + 24, box.bottom, event.currentTarget);
     },
+    ...longPressMenu(open),
   };
 }
 

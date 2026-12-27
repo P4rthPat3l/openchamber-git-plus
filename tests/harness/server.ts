@@ -16,7 +16,7 @@ process.on('SIGTERM', () => {
 });
 
 const html = (body: string) => new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } });
-const page = `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/style.css"><div id="root"></div><script src="/harness.js"></script>`;
+const page = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/style.css"><div id="root"></div><script src="/harness.js"></script>`;
 
 Bun.serve({
   port,
@@ -27,7 +27,7 @@ Bun.serve({
     // The panel inside a sandboxed frame, as OpenChamber holds it.
     if (url.pathname === '/framed') {
       return html(
-        `<!doctype html><body style="margin:0"><div data-testid="host-pane"><iframe sandbox="allow-scripts" src="/${url.search}" style="width:100vw;height:100vh;border:0"></iframe></div>`,
+        `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0;height:100%;overflow:hidden}</style><body><div data-testid="host-pane" style="height:100%"><iframe sandbox="allow-scripts" src="/${url.search}" style="width:100%;height:100%;border:0"></iframe></div>`,
       );
     }
     if (url.pathname === '/harness.js') return new Response(script, { headers: { 'content-type': 'text/javascript' } });

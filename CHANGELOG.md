@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Git+ works in the OpenChamber phone app from 2.7.1. Its panel appears as a workspace tab and its page opens from More in the sessions list.
+- On a phone and other touch screens, rows and controls get touch sizes, fields use 16 px text so typing does not zoom the page, and menus and dialogs fit narrow frames. A long press opens a row's menu, and the layout follows rotation and short screens.
 - Commit on a new branch is in the arrow beside Commit. It uses the message in the box, or generates one with your Small Model when it is empty, creates `type/short-description` from the commit title, commits the staged files, pushes the branch, and returns to the base branch.
 - Its toast names the branch and opens the pull request or merge request link the push output contained. It never creates a pull request itself.
 - A failed commit or cancelled commit removes the empty branch and keeps the staged changes. A failed push keeps the commit on the new branch and still returns to the base branch, with the command to copy when sign-in failed.
