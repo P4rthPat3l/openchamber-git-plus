@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 
 - Git+ works in the OpenChamber phone app from 2.7.1. Its panel appears as a workspace tab and its page opens from More in the sessions list.
 - On a phone and other touch screens, rows and controls get touch sizes, fields use 16 px text so typing does not zoom the page, and menus and dialogs fit narrow frames. A long press opens a row's menu, and the layout follows rotation and short screens.
