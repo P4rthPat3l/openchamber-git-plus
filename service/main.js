@@ -5889,8 +5889,9 @@ var cancelRequest = object({ repo: folder, id: string2().min(1) });
 // src/service/git.ts
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { realpath } from "node:fs/promises";
-import { dirname, isAbsolute as isAbsolute2, join, relative, sep } from "node:path";
+import { dirname, isAbsolute as isAbsolute2, join, relative, resolve, sep } from "node:path";
 
 class ServiceError extends Error {
   code;
@@ -6001,6 +6002,32 @@ function nulItems(output) {
   return items;
 }
 var gitFolder = async (root) => (await git(root, ["rev-parse", "--absolute-git-dir"])).toString("utf8").trim();
+function gitCommonFolder(root) {
+  const canonical = (path) => {
+    try {
+      return realpathSync.native(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  let gitDir = join(root, ".git");
+  try {
+    if (statSync(gitDir).isFile()) {
+      const path = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitDir, "utf8"))?.[1]?.trim();
+      if (!path)
+        return canonical(root);
+      gitDir = resolve(root, path);
+    }
+  } catch {
+    return canonical(root);
+  }
+  try {
+    const common = readFileSync(join(gitDir, "commondir"), "utf8").trim();
+    if (common)
+      return canonical(resolve(gitDir, common));
+  } catch {}
+  return canonical(gitDir);
+}
 async function isOutside(root, path) {
   const folder = await realpath(dirname(join(root, path))).catch(() => null);
   if (folder === null)
@@ -6026,13 +6053,14 @@ import { spawn as spawn2 } from "node:child_process";
 // src/service/lock.ts
 var locked = new Set;
 async function withLock(root, run) {
-  if (locked.has(root))
+  const key = gitCommonFolder(root);
+  if (locked.has(key))
     throw new ServiceError("BUSY", "Git+ is already changing this repository");
-  locked.add(root);
+  locked.add(key);
   try {
     return await run();
   } finally {
-    locked.delete(root);
+    locked.delete(key);
   }
 }
 
@@ -6043,12 +6071,13 @@ var isSettledByRerere = (output) => /^Staged '.*' using previous resolution\.$/m
 var DRAIN_MS = 500;
 var jobs = new Map;
 function latestJob(root) {
-  return jobs.get(root)?.job ?? null;
+  return jobs.get(gitCommonFolder(root))?.job ?? null;
 }
-var isJobAtWork = (root) => jobs.get(root)?.isAtWork === true;
+var isJobAtWork = (root) => jobs.get(gitCommonFolder(root))?.isAtWork === true;
 var isAnyJobRunning = () => [...jobs.values()].some(({ job }) => job.status === "running");
 function startJob(root, { jobId, kind, branch }, prepare) {
-  const known = latestJob(root);
+  const key = gitCommonFolder(root);
+  const known = jobs.get(key)?.job;
   if (known?.id === jobId)
     return Promise.resolve(known);
   return new Promise((resolve, reject) => {
@@ -6056,7 +6085,7 @@ function startJob(root, { jobId, kind, branch }, prepare) {
       const work = await prepare();
       const running = { job: { id: jobId, kind, status: "running", ...branch ? { branch } : {} }, isAtWork: true };
       const { job } = running;
-      jobs.set(root, running);
+      jobs.set(key, running);
       resolve(job);
       try {
         const outcome = await work((args, input, env) => run(root, running, args, input, env));
@@ -6123,7 +6152,7 @@ function kill(child) {
     process.kill(-child.pid, "SIGTERM");
 }
 function cancelJob(root, id) {
-  const running = jobs.get(root);
+  const running = jobs.get(gitCommonFolder(root));
   if (running?.job.id !== id || running.job.status !== "running")
     return;
   running.job.status = "cancelled";
@@ -6147,39 +6176,40 @@ var paused = new Map;
 var waiting = new Map;
 var queue = Promise.resolve();
 var current;
-var autoFetchPause = (root) => paused.get(root);
+var autoFetchPause = (root) => paused.get(gitCommonFolder(root));
 function resumeAutoFetch(root) {
-  paused.delete(root);
+  paused.delete(gitCommonFolder(root));
 }
 function startAutoFetch(root, { isResumed = false, limitMs = LIMIT_MS } = {}) {
+  const key = gitCommonFolder(root);
   if (isResumed) {
-    resumeAutoFetch(root);
-    lastStarts.delete(root);
+    paused.delete(key);
+    lastStarts.delete(key);
   }
-  const isDue = Date.now() - (lastStarts.get(root) ?? -EVERY_MS) >= EVERY_MS;
-  if (!isDue || paused.has(root) || current?.root === root || isAnyJobRunning())
+  const isDue = Date.now() - (lastStarts.get(key) ?? -EVERY_MS) >= EVERY_MS;
+  if (!isDue || paused.has(key) || current?.key === key || isAnyJobRunning())
     return;
-  const isQueued = waiting.has(root);
-  waiting.set(root, Date.now());
+  const isQueued = waiting.has(key);
+  waiting.set(key, Date.now());
   if (isQueued)
     return;
-  queue = queue.then(() => fetchInTurn(root, limitMs)).catch((error) => console.error(`failed to fetch ${root} in the background`, error));
+  queue = queue.then(() => fetchInTurn(root, key, limitMs)).catch((error) => console.error(`failed to fetch ${root} in the background`, error));
 }
-async function fetchInTurn(root, limitMs) {
-  const askedAt = waiting.get(root);
-  waiting.delete(root);
+async function fetchInTurn(root, key, limitMs) {
+  const askedAt = waiting.get(key);
+  waiting.delete(key);
   if (askedAt === undefined || Date.now() - askedAt > WAIT_MS || isAnyJobRunning())
     return;
-  lastStarts.set(root, Date.now());
+  lastStarts.set(key, Date.now());
   const stop = new AbortController;
-  current = { root, stop, ended: fetchRemotes(root, stop.signal, limitMs) };
+  current = { key, root, stop, ended: fetchRemotes(root, key, stop.signal, limitMs) };
   try {
     await current.ended;
   } finally {
     current = undefined;
   }
 }
-async function fetchRemotes(root, signal, limitMs) {
+async function fetchRemotes(root, key, signal, limitMs) {
   const [remotes, skipped] = await Promise.all([git(root, ["remote"]), remotesToSkip(root)]);
   for (const remote of remotes.toString("utf8").split(`
 `).filter(Boolean)) {
@@ -6190,12 +6220,12 @@ async function fetchRemotes(root, signal, limitMs) {
     const { child, result } = spawnGit(root, [...ARGS, remote], undefined, { GIT_ASKPASS: "" });
     signal.addEventListener("abort", () => kill(child));
     const limit = setTimeout(() => {
-      paused.set(root, "too-long");
+      paused.set(key, "too-long");
       kill(child);
     }, limitMs);
     const { isDone, output } = await result.finally(() => clearTimeout(limit));
     if (!isDone && AUTH_FAILED.test(output))
-      paused.set(root, "sign-in");
+      paused.set(key, "sign-in");
   }
 }
 async function remotesToSkip(root) {
@@ -6221,8 +6251,8 @@ async function stopAutoFetch() {
   waiting.clear();
   if (!current)
     return;
-  const { root, stop, ended } = current;
-  lastStarts.delete(root);
+  const { key, stop, ended } = current;
+  lastStarts.delete(key);
   stop.abort();
   await ended.catch(() => {});
 }
@@ -6238,7 +6268,7 @@ import { extname, join as join10 } from "node:path";
 // src/service/state.ts
 import { createHash as createHash3 } from "node:crypto";
 import { lstat as lstat5, readdir, readFile as readFile6, realpath as realpath2, stat as stat2 } from "node:fs/promises";
-import { join as join9, resolve } from "node:path";
+import { join as join9, resolve as resolve2 } from "node:path";
 
 // src/service/cleanup.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
@@ -8359,7 +8389,7 @@ async function folderPath(folder) {
 async function findRoot(folder) {
   const { code, stdout, stderr } = await runGit(folder, ["rev-parse", "--show-toplevel"]);
   if (code === 0)
-    return { kind: "root", root: resolve(stdout.toString("utf8").replace(/\r?\n$/, "")) };
+    return { kind: "root", root: resolve2(stdout.toString("utf8").replace(/\r?\n$/, "")) };
   if (stderr.includes("detected dubious ownership") || stderr.includes("unsafe repository ("))
     return { kind: "unsafe-repo", message: stderr.trim() };
   if (stderr.includes("not a git repository") || stderr.includes("must be run in a work tree"))
@@ -8629,7 +8659,12 @@ async function describeConflicted(root, entry) {
 }
 function parseWorktrees(output) {
   const worktrees = [];
+  let isFirst = true;
   for (const block of output.split(/\r?\n\r?\n/)) {
+    if (block.trim() === "")
+      continue;
+    const isMain = isFirst;
+    isFirst = false;
     const fields = new Map(block.split(/\r?\n/).map((line) => {
       const space = line.indexOf(" ");
       return space < 0 ? [line, ""] : [line.slice(0, space), line.slice(space + 1)];
@@ -8637,17 +8672,24 @@ function parseWorktrees(output) {
     const path = fields.get("worktree");
     if (!path || fields.has("bare"))
       continue;
-    worktrees.push({ path: resolve(path), branch: fields.get("branch")?.replace("refs/heads/", "") ?? null });
+    worktrees.push({
+      path: resolve2(path),
+      branch: fields.get("branch")?.replace("refs/heads/", "") ?? null,
+      isMain,
+      isPrunable: fields.has("prunable")
+    });
   }
   return worktrees;
 }
 async function readWorktrees(root) {
   const output = (await git(root, ["worktree", "list", "--porcelain"])).toString("utf8");
   const worktrees = [];
-  for (const entry of parseWorktrees(output)) {
-    const exists = await stat2(entry.path).then(() => true, () => false);
+  for (const { path, branch, isMain, isPrunable } of parseWorktrees(output)) {
+    if (isPrunable)
+      continue;
+    const exists = await stat2(join9(path, ".git")).then(() => true, () => false);
     if (exists)
-      worktrees.push(entry);
+      worktrees.push({ path, branch, isMain });
   }
   return worktrees;
 }
@@ -9040,7 +9082,7 @@ function parseBlame(output) {
 
 // src/service/sync.ts
 import { existsSync as existsSync4 } from "node:fs";
-import { resolve as resolve2 } from "node:path";
+import { resolve as resolve3 } from "node:path";
 import { spawn as spawn3 } from "node:child_process";
 var MAX_PREVIEW = 100;
 async function requireBranchName(root, name) {
@@ -9202,7 +9244,7 @@ async function prepareUpdate(root, request) {
     if (await isAncestor(root, localTip, remoteTip)) {
       const behind = await commitCount(root, `${localTip}..${remoteTip}`);
       const worktrees = await worktreesWithBranch(root, branch);
-      if (worktrees.some((path) => resolve2(path) === resolve2(root)))
+      if (worktrees.some((path) => resolve3(path) === resolve3(root)))
         return updateError(`${branch} is now checked out`);
       if (worktrees.length > 1) {
         return { update: { outcome: "blocked", behind, ahead: 0, worktrees, blockedBy: "multiple" } };
@@ -9408,7 +9450,7 @@ async function deleteBranch(root, name, isConfirmed) {
 // src/service/compare.ts
 import { copyFile, lstat as lstat8, mkdtemp as mkdtemp3, rm as rm5, stat as stat3, utimes } from "node:fs/promises";
 import { tmpdir as tmpdir2 } from "node:os";
-import { join as join12, resolve as resolve3 } from "node:path";
+import { join as join12, resolve as resolve4 } from "node:path";
 async function readCompare(root, { base, filter, limit, open }) {
   const status = await readStatus(root);
   if (!status.oid)
@@ -9460,7 +9502,7 @@ async function intendToAdd(root, paths, env) {
   await git(root, ["add", "--intent-to-add", ...FROM_INPUT], nulList(paths), env);
 }
 async function withIndexCopy(root, run) {
-  const index = resolve3(root, (await git(root, ["rev-parse", "--git-path", "index"])).toString("utf8").replace(/\r?\n$/, ""));
+  const index = resolve4(root, (await git(root, ["rev-parse", "--git-path", "index"])).toString("utf8").replace(/\r?\n$/, ""));
   const folder = await mkdtemp3(join12(tmpdir2(), "git-plus-index-"));
   try {
     const copy = join12(folder, "index");

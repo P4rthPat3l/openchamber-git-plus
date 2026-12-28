@@ -257,9 +257,12 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
   const row = (branch: Branch) => {
     const full = branch.remote ? `${branch.remote}/${branch.name}` : branch.name;
     const isCurrent = !branch.remote && branch.name === current;
-    const elsewhere = !isCurrent && !branch.remote ? branch.worktree : undefined;
-    // A remote branch with a local one of the same name is reached through that one.
-    const isCopied = branch.remote !== undefined && branches?.local.some(({ name }) => name === branch.name);
+    // A remote branch with a local one of the same name is reached through that one, including its worktree.
+    const localCopy = branch.remote ? branches?.local.find(({ name }) => name === branch.name) : undefined;
+    const isCopied = localCopy !== undefined;
+    const elsewhere = branch.remote
+      ? localCopy && localCopy.name !== current ? localCopy.worktree : undefined
+      : !isCurrent ? branch.worktree : undefined;
     const isExpanded = expanded?.full === full;
     return (
       <li key={full}>

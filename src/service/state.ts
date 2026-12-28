@@ -327,12 +327,16 @@ export async function describeConflicted(root: string, entry: Omit<ConflictedEnt
   return { ...entry, ...known };
 }
 
-type WorktreeEntry = { path: string; branch: string | null };
+type WorktreeEntry = { path: string; branch: string | null; isMain: boolean; isPrunable: boolean };
 
 /** Reads `git worktree list --porcelain`, including folders that no longer exist. */
 export function parseWorktrees(output: string): WorktreeEntry[] {
   const worktrees: WorktreeEntry[] = [];
+  let isFirst = true;
   for (const block of output.split(/\r?\n\r?\n/)) {
+    if (block.trim() === '') continue;
+    const isMain = isFirst;
+    isFirst = false;
     const fields = new Map(
       block.split(/\r?\n/).map((line) => {
         const space = line.indexOf(' ');
@@ -341,7 +345,12 @@ export function parseWorktrees(output: string): WorktreeEntry[] {
     );
     const path = fields.get('worktree');
     if (!path || fields.has('bare')) continue;
-    worktrees.push({ path: resolve(path), branch: fields.get('branch')?.replace('refs/heads/', '') ?? null });
+    worktrees.push({
+      path: resolve(path),
+      branch: fields.get('branch')?.replace('refs/heads/', '') ?? null,
+      isMain,
+      isPrunable: fields.has('prunable'),
+    });
   }
   return worktrees;
 }
@@ -349,13 +358,14 @@ export function parseWorktrees(output: string): WorktreeEntry[] {
 async function readWorktrees(root: string): Promise<RepoState['worktrees']> {
   const output = (await git(root, ['worktree', 'list', '--porcelain'])).toString('utf8');
   const worktrees: RepoState['worktrees'] = [];
-  for (const entry of parseWorktrees(output)) {
-    // Git 2.30 lists a deleted worktree without marking it, so check the folder.
-    const exists = await stat(entry.path).then(
+  for (const { path, branch, isMain, isPrunable } of parseWorktrees(output)) {
+    // Git 2.30 lists a deleted or broken worktree without marking it, so check its `.git`.
+    if (isPrunable) continue;
+    const exists = await stat(join(path, '.git')).then(
       () => true,
       () => false,
     );
-    if (exists) worktrees.push(entry);
+    if (exists) worktrees.push({ path, branch, isMain });
   }
   return worktrees;
 }

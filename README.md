@@ -38,6 +38,7 @@ Select a file to see its diff. In the side by side view, `«` stages a block and
 | Commit | Fold the form while idle, amend the last commit or skip hooks with checkboxes, commit and push, or generate a message with your Small Model. Commit on a new branch generates a message when the box is empty, commits the staged files there, pushes the branch, returns to the base branch and opens the pull request link the push prints when there is one |
 | Sync | Fetch, on request or every 10 minutes, pull, push, publish, and force push after seeing which commits it replaces |
 | Branches | Search, create, rename, delete, switch, merge and rebase. The Compare tab shows everything your branch changes against another one |
+| Worktrees | Switch between a repository's existing worktrees, and open a repository's other worktrees from a folder holding several repositories. The branch menu says which worktree holds a branch |
 | Stashes | Stash everything or one file, then apply it and keep or delete the stash |
 | History | Search and filter commits, follow one file through its renames, compare a merge with either parent, cherry-pick, revert and reset. List a branch's commits since its base, squash them into one commit, squash one commit into the older one or several selected ones together, and reword, squash, drop and reorder commits including pushed ones with Undo. Force push after an edit from the banner |
 | Conflicts | Choose current, incoming, both or typed text for each conflict, or one side for the whole file. Keep or delete a file, ask an agent, then finish or abort |
@@ -91,6 +92,7 @@ git config --global core.sshCommand C:/Windows/System32/OpenSSH/ssh.exe
 - A conflicted file over 5,000 lines cannot be settled conflict by conflict. Take one side, or edit the file and choose Mark resolved.
 - Commits can be edited only while they are on no remote branch, up to 100 at a time and not across a merge. Only the last commit can take in more changes, with Amend last commit. There is no splitting of a commit, tag management or Git LFS support.
 - Amend last commit is not offered when the open folder holds several repositories. Commit on a new branch is offered only for one repository.
+- Git+ switches between existing worktrees. It does not create or remove them; use OpenChamber or Git for that.
 - Git+ does not create pull requests. Commit on a new branch opens the link the remote printed when the push included one.
 - On a touch screen several files or commits cannot be selected together.
 - Git+ is in English only.

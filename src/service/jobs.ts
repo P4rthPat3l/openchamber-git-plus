@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import type { Job } from '../contract.ts';
-import { gitEnv, ServiceError } from './git.ts';
+import { gitCommonFolder, gitEnv, ServiceError } from './git.ts';
 import { withLock } from './lock.ts';
 
 /** What Git and `ssh` say when signing in failed. */
@@ -18,15 +18,15 @@ export type Run = (args: string[], input?: string, env?: NodeJS.ProcessEnv) => P
 export type Outcome = Pick<Job, 'committed' | 'result' | 'update' | 'newBranch' | 'error'>;
 type Running = { job: Job; child?: ChildProcess; isAtWork: boolean };
 
-// The latest job of each repository.
+// The latest job of each repository, shared by all of its worktrees.
 const jobs = new Map<string, Running>();
 
 export function latestJob(root: string): Job | null {
-  return jobs.get(root)?.job ?? null;
+  return jobs.get(gitCommonFolder(root))?.job ?? null;
 }
 
 /** A cancelled job still ends what it began, such as putting stashed work back. */
-export const isJobAtWork = (root: string) => jobs.get(root)?.isAtWork === true;
+export const isJobAtWork = (root: string) => jobs.get(gitCommonFolder(root))?.isAtWork === true;
 
 export const isAnyJobRunning = () => [...jobs.values()].some(({ job }) => job.status === 'running');
 
@@ -39,14 +39,15 @@ export function startJob(
   { jobId, kind, branch }: { jobId: string; kind: Job['kind']; branch?: string },
   prepare: () => Promise<(run: Run) => Promise<Outcome>>,
 ): Promise<Job> {
-  const known = latestJob(root);
+  const key = gitCommonFolder(root);
+  const known = jobs.get(key)?.job;
   if (known?.id === jobId) return Promise.resolve(known);
   return new Promise((resolve, reject) => {
     withLock(root, async () => {
       const work = await prepare();
       const running: Running = { job: { id: jobId, kind, status: 'running', ...(branch ? { branch } : {}) }, isAtWork: true };
       const { job } = running;
-      jobs.set(root, running);
+      jobs.set(key, running);
       resolve(job);
       try {
         const outcome = await work((args, input, env) => run(root, running, args, input, env));
@@ -122,7 +123,7 @@ export function kill(child: ChildProcess): void {
 }
 
 export function cancelJob(root: string, id: string): void {
-  const running = jobs.get(root);
+  const running = jobs.get(gitCommonFolder(root));
   if (running?.job.id !== id || running.job.status !== 'running') return;
   running.job.status = 'cancelled';
   running.job.isCancelled = true;

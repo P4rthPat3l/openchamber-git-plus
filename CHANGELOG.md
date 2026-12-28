@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+- Worktrees have a labelled selector that marks the main worktree, names duplicates clearly, translates its detached label, keeps the open view when switching, and keeps commit drafts per repository root. A chosen worktree ends when the chat folder changes.
+- The worktree selector is disabled while an action runs. A worktree that fails to load offers a way back to the chat folder, broken worktrees are left out, and a folder holding several repositories offers each repository's other worktrees.
+- A remote branch whose local copy is checked out in another worktree says where it is.
+- Linked worktrees share one write lock, job state, and background fetch cooldown and pause.
+
 ## 1.2.0
 
 - Git+ works in the OpenChamber phone app from 2.7.1. Its panel appears as a workspace tab and its page opens from More in the sessions list.

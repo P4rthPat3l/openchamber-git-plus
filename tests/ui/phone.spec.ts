@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
-import { git, repository, setAuthor, write } from '../service/harness.ts';
+import { join } from 'node:path';
+import { git, repository, setAuthor, temporaryFolder, write } from '../service/harness.ts';
 import { commitFile, expect, open, test } from './fixtures.ts';
 
 const SIZES = [
@@ -273,6 +274,26 @@ test('dialogs and fields fit a 320 px phone with 16 px text', async ({ page }) =
   await dialogInside(page, 'shortcuts-dialog', 320, 568);
   expect((await sizeOf(page.getByTestId('shortcuts-dialog-confirm').getByRole('button'))).height).toBeGreaterThanOrEqual(36);
   await page.getByTestId('shortcuts-dialog-confirm').getByRole('button').tap();
+});
+
+test('the worktree selector opens a titled phone sheet', async ({ page }) => {
+  const repo = repository({ 'a.txt': 'a\n' });
+  write(repo, 'a.txt', 'b\n');
+  const tree = join(temporaryFolder(), 'side-tree');
+  git(repo, 'worktree', 'add', '-q', '-b', 'side', tree);
+  await open(page, repo);
+
+  await page.getByTestId('worktree-select').getByRole('button').tap();
+  const dialog = page.getByTestId('worktree-select-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.touch-select-title')).toHaveText('Worktree');
+  await expectFits(page, 360);
+  const option = page.getByRole('option', { name: /side-tree/ });
+  expect((await sizeOf(option)).height).toBeCloseTo(44, 0);
+  await option.tap();
+
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByTestId('branch-name')).toHaveText('side');
 });
 
 test('History and Compare selects open as a phone sheet and survive the keyboard', async ({ page }) => {

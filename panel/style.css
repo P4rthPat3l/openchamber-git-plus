@@ -146,7 +146,13 @@ svg {
 }
 
 #root .oc-sdk-option-hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
   font-size: var(--text-micro);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @media (pointer: fine) {
@@ -316,6 +322,17 @@ button.oc-sdk-btn.icon-button[aria-pressed='true'] {
 .filter {
   flex: none;
   padding: 0 calc(12rem / 14) calc(8rem / 14);
+}
+
+.worktrees {
+  display: flex;
+  align-items: center;
+  gap: calc(6rem / 14);
+}
+
+.worktrees > .kit {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .filter-note {
@@ -2608,7 +2625,8 @@ button.line-pick:focus-visible {
 }
 
 /* The label names the control for screen readers without taking a line above the toolbar. */
-[data-testid='view-repo-select'] .oc-sdk-field-label {
+[data-testid='view-repo-select'] .oc-sdk-field-label,
+[data-testid='worktree-select'] .oc-sdk-field-label {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -4271,9 +4289,14 @@ button.blame-run:hover {
   }
 
   .touch-select-option-hint {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 45%;
+    overflow: hidden;
     color: var(--oc-muted);
     font-size: var(--text-micro);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .touch-select-check {

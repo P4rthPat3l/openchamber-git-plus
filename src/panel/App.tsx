@@ -1,5 +1,6 @@
 import {
   RiArrowDownLine,
+  RiArrowLeftLine,
   RiArrowUpLine,
   RiFolderLine,
   RiGitCommitLine,
@@ -48,6 +49,7 @@ import { Failure, NoRepository, StaleNote } from './States.tsx';
 import { syncCommands } from './sync.ts';
 import { Toasts, type BranchNotice } from './Toasts.tsx';
 import { ViewTabs, type ViewName } from './ViewTabs.tsx';
+import { worktreeOptions } from './worktrees.ts';
 
 // Above this many files the list opens as a tree and shows its filter.
 const MANY_FILES = 50;
@@ -89,7 +91,7 @@ export function App({ host }: { host: Host }) {
   // `undefined` until the host says which folder is open.
   const [hostFolder, setHostFolder] = useState<string | null>();
   const [themeMode, setThemeMode] = useState<HostThemeMode>('dark');
-  const [worktree, setWorktree] = useState<{ of: string; path: string }>();
+  const [worktree, setWorktree] = useState<{ of: string; path: string; isMulti?: boolean }>();
   const [selection, setSelection] = useState<(Selection & { folder: string | null }) | null>(null);
   const [layout, setLayout] = useState(DEFAULT_LAYOUT);
   // The sizes while an edge is being dragged, which are stored on release.
@@ -148,6 +150,7 @@ export function App({ host }: { host: Host }) {
   }, [host]);
 
   // A chosen worktree lasts until the chat's folder changes.
+  if (worktree && worktree.of !== hostFolder) setWorktree(undefined);
   const folder = worktree && worktree.of === hostFolder ? worktree.path : (hostFolder ?? null);
   // The result toast of Commit on a new branch belongs to the folder it ran in.
   const [branchNotice, setBranchNotice] = useState<{ folder: string | null; notice: BranchNotice } | null>(null);
@@ -190,7 +193,8 @@ export function App({ host }: { host: Host }) {
     isMulti ? repos.find(({ state }) => state.root === root)?.name : undefined,
   );
   const isBusy = actions.isBusy || repos.some(({ state }) => state.job?.status === 'running');
-  const [draft, setDraft] = useDraft(host, folder);
+  const draftFolder = answer?.kind === 'repo' ? answer.root : answer?.kind === 'repos' ? answer.folder : null;
+  const [draft, setDraft] = useDraft(host, draftFolder);
   const sync = syncCommands(host, viewId, actions, isMulti);
   const showView = (root: string, name: ViewName) => {
     setStashPick(null);
@@ -269,6 +273,18 @@ export function App({ host }: { host: Host }) {
   useEffect(() => {
     if (opened) document.querySelector<HTMLElement>('[data-testid="commit-back-button"], [data-testid="diff-back-button"], [data-testid="commit-pane"]')?.focus();
   }, [opened?.visit]);
+  const clearPicks = () => {
+    setStashPick(null);
+    setCommitPick(null);
+    setComparePick(null);
+    setFileHistory(undefined);
+  };
+  const openWorktree = (path: string) => {
+    if (!hostFolder || isBusy) return;
+    clearPicks();
+    setWorktree({ of: hostFolder, path, isMulti: true });
+    setRepoView(undefined);
+  };
   const commands = repoCommands({
     host,
     actions,
@@ -277,6 +293,7 @@ export function App({ host }: { host: Host }) {
     clearDraft: () => setDraft(''),
     openView,
     isMulti,
+    openWorktree,
   });
   const conflicts = conflictCommands({ host, actions });
   const items = commitItems({ host, viewId, actions, commands, edit: editCommits, squash: (repo, commit) => squash(repo, [commit]) });
@@ -290,6 +307,19 @@ export function App({ host }: { host: Host }) {
   const pickedRepo = pickedView ? repoAt(pickedView.root) : undefined;
   const viewed: Repo | undefined = isMulti ? (pickedRepo ?? repos[0]) : repo ? repos[0] : undefined;
   const view: ViewName = isMulti ? (pickedRepo && pickedView ? pickedView.name : 'changes') : viewed && repoView ? repoView.name : 'changes';
+  const switchWorktree = (path: string) => {
+    if (!hostFolder || isBusy) return;
+    const nextView = view;
+    clearPicks();
+    setWorktree({ of: hostFolder, path, ...(worktree?.isMulti ? { isMulti: true } : {}) });
+    if (nextView === 'changes') {
+      setRepoView(undefined);
+      return;
+    }
+    setRepoView({ folder: path, root: path, name: nextView });
+    focusViewTab.current = nextView;
+    setViewVisit((count) => count + 1);
+  };
   const branchRepo = repoAt(branchMenu?.root);
   const cleanRepo = repo ? repos[0] : undefined;
   // Jobs this panel started, then those `/state` found, such as after Git+ was reopened.
@@ -481,6 +511,10 @@ export function App({ host }: { host: Host }) {
     />
   );
   const isStopped = repos.some(({ state }) => state.operation !== null);
+  const showWorktreeBar =
+    (repo !== undefined && repo.worktrees.length > 1) ||
+    (worktree !== undefined && (repo !== undefined ? worktree.isMulti === true : answer !== undefined || failure !== undefined));
+  const showWorktreeBack = worktree !== undefined && showWorktreeBar && (repo === undefined || worktree.isMulti === true);
   const isSplit = hasList && isWide;
   // A narrow diff covers the sidebar.
   const isCovered = !isWide && (shownDiff !== null || shownCommit !== null || shownEdit !== null || conflicted !== null);
@@ -597,9 +631,9 @@ export function App({ host }: { host: Host }) {
         ...(menuRepo
           ? [
               { separator: true as const },
-              ...commands.menu(menuRepo, { hasTabs }).flatMap(({ id, label, isDisabled, startsGroup }) => [
+              ...commands.menu(menuRepo, { hasTabs }).flatMap(({ id, label, isDisabled, startsGroup, hint }) => [
                 ...(startsGroup ? [{ separator: true as const }] : []),
-                { id, label, disabled: isDisabled },
+                { id, label, disabled: isDisabled, ...(hint ? { hint } : {}) },
               ]),
             ]
           : []),
@@ -692,21 +726,33 @@ export function App({ host }: { host: Host }) {
             ) : null}
           </div>
 
-          {hasList ? (
-            <>
+          {showWorktreeBar ? (
+            <div className="worktrees">
               {repo && repo.worktrees.length > 1 ? (
-                <div className="worktrees">
-                  <Select
-                    testId="worktree-select"
-                    value={repo.root}
-                    options={repo.worktrees.map(({ path, branch }) => ({ id: path, label: baseName(path), hint: branch ?? 'detached' }))}
-                    onChange={(path) => {
-                      if (hostFolder) setWorktree({ of: hostFolder, path });
-                    }}
-                  />
-                </div>
+                <Select
+                  testId="worktree-select"
+                  label={t('worktree.label')}
+                  value={repo.root}
+                  options={worktreeOptions(repo.worktrees)}
+                  disabled={isBusy}
+                  onChange={switchWorktree}
+                />
               ) : null}
-            </>
+              {showWorktreeBack ? (
+                <IconButton
+                  testId="worktree-back-button"
+                  label={t('worktree.back')}
+                  disabled={isBusy}
+                  onClick={() => {
+                    setWorktree(undefined);
+                    setRepoView(undefined);
+                    clearPicks();
+                  }}
+                >
+                  <RiArrowLeftLine />
+                </IconButton>
+              ) : null}
+            </div>
           ) : null}
 
           {repo || (isMulti && viewed) ? (

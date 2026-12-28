@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { ErrorCode } from '../contract.ts';
 
 export class ServiceError extends Error {
@@ -145,6 +146,34 @@ export function nulItems(output: Buffer): string[] {
 
 /** Where Git keeps what it knows of this worktree, which for a linked one is not `.git`. */
 export const gitFolder = async (root: string) => (await git(root, ['rev-parse', '--absolute-git-dir'])).toString('utf8').trim();
+
+/** The shared Git folder, which is the same for every worktree of a repository. */
+export function gitCommonFolder(root: string): string {
+  const canonical = (path: string) => {
+    try {
+      return realpathSync.native(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  let gitDir = join(root, '.git');
+  try {
+    if (statSync(gitDir).isFile()) {
+      const path = /^gitdir:\s*(.+)$/m.exec(readFileSync(gitDir, 'utf8'))?.[1]?.trim();
+      if (!path) return canonical(root);
+      gitDir = resolve(root, path);
+    }
+  } catch {
+    return canonical(root);
+  }
+  try {
+    const common = readFileSync(join(gitDir, 'commondir'), 'utf8').trim();
+    if (common) return canonical(resolve(gitDir, common));
+  } catch {
+    // The main worktree and repositories without linked worktrees have no commondir file.
+  }
+  return canonical(gitDir);
+}
 
 /**
  * Whether the folder of a file was replaced by a link that leads out of the repository. Writing the file would

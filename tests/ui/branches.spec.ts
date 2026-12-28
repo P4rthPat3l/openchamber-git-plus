@@ -149,6 +149,20 @@ test('a branch held by another worktree says where it is', async ({ page }) => {
   await expect(item(page, 'side')).toContainText(tree);
 });
 
+test('a remote branch whose local copy is in another worktree says where it is', async ({ page }) => {
+  const { repo } = withRemote();
+  git(repo, 'branch', 'side', 'main');
+  git(repo, 'push', '-q', 'origin', 'side');
+  const tree = join(temporaryFolder(), 'side-tree');
+  git(repo, 'worktree', 'add', '-q', tree, 'side');
+  await open(page, repo);
+
+  await openMenu(page);
+
+  await expect(item(page, 'origin/side')).toBeDisabled();
+  await expect(item(page, 'origin/side')).toContainText(tree);
+});
+
 test('hundreds of branches ask for a narrower search', async ({ page }) => {
   const repo = simple();
   for (let index = 0; index < 130; index += 1) git(repo, 'branch', `topic-${index}`);
