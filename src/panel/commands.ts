@@ -6,9 +6,10 @@ import { t, type PanelKey } from './i18n.ts';
 import { post, postPaths, toFailure, type Host } from './service.ts';
 import type { Sync } from './sync.ts';
 import type { ViewName } from './ViewTabs.tsx';
+import { worktreeOptions } from './worktrees.ts';
 
 export type Commands = ReturnType<typeof repoCommands>;
-export type RepoMenuItem = { id: string; startsGroup?: boolean; label: string; isDisabled: boolean; onPick: () => void };
+type RepoMenuItem = { id: string; startsGroup?: boolean; label: string; hint?: string; isDisabled: boolean; onPick: () => void };
 
 const OPERATION_KEYS: Record<Operation['kind'], PanelKey> = {
   merge: 'operation.merge',
@@ -46,6 +47,7 @@ export function repoCommands(options: {
   draft: string;
   clearDraft: () => void;
   openView: (root: string, view: ViewName) => void;
+  openWorktree: (path: string) => void;
   isMulti: boolean;
 }) {
   const { host, actions, sync, draft, clearDraft, isMulti } = options;
@@ -348,10 +350,22 @@ export function repoCommands(options: {
 
   /** The repository's entries in a menu. The views are left out where their tabs are in sight. */
   const menu = (repo: Repo, { hasTabs }: { hasTabs: boolean }): RepoMenuItem[] => {
-    const { head, upstream, remotes, staged, unstaged } = repo.state;
+    const { head, upstream, remotes, staged, unstaged, worktrees } = repo.state;
     const isBlocked = actions.isBusy || repo.state.job?.status === 'running';
     const isStopped = isBlocked || repo.state.operation !== null;
     const item = (id: string, label: string, isDisabled: boolean, onPick: () => void) => ({ id, label, isDisabled, onPick });
+    const worktreeItems = isMulti && worktrees.length > 1
+      ? worktreeOptions(worktrees)
+          .filter(({ id }) => id !== repo.state.root)
+          .map((option, index): RepoMenuItem => ({
+            id: `worktree-${index + 1}`,
+            label: t('worktree.open', { name: option.label }),
+            hint: option.hint,
+            isDisabled: isBlocked,
+            onPick: () => options.openWorktree(option.id),
+            ...(index === 0 ? { startsGroup: true } : {}),
+          }))
+      : [];
     return [
       item('pull', t('repo.menu.pull'), isStopped || !upstream, () => sync.pull(repo, 'pull')),
       item('pull-rebase', t('repo.menu.pullRebase'), isStopped || !upstream, () => sync.pull(repo, 'pull-rebase')),
@@ -366,6 +380,7 @@ export function repoCommands(options: {
             item('stashes', t('tabs.stashes'), false, () => options.openView(repo.state.root, 'stashes')),
             item('branch', t('tabs.compare'), false, () => options.openView(repo.state.root, 'branch')),
           ]),
+      ...worktreeItems,
       item('web', t('repo.menu.openWeb'), remotes.length === 0, () => void openWeb(repo)),
     ];
   };

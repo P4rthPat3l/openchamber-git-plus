@@ -437,6 +437,23 @@ test('a running commit can be cancelled and blocks other writes meanwhile', asyn
   expect(commitCount(repo)).toBe(1);
 });
 
+test('the worktree selector is off while an action runs', async ({ page }) => {
+  const repo = changedRepository();
+  git(repo, 'worktree', 'add', '-q', '-b', 'side', join(temporaryFolder(), 'side-tree'));
+  git(repo, 'add', 'a.txt');
+  write(repo, '.git/hooks/pre-commit', '#!/bin/sh\nsleep 20\n', 0o755);
+  await open(page, repo);
+  await message(page).fill('slow');
+  await page.getByTestId('commit-button').click();
+
+  await expect(page.getByTestId('commit-cancel-button')).toBeVisible();
+  await expect(page.getByTestId('worktree-select').getByRole('button')).toBeDisabled();
+  await page.getByTestId('commit-cancel-button').click();
+
+  await expect(page.getByTestId('commit-cancel-button')).toHaveCount(0);
+  await expect(page.getByTestId('worktree-select').getByRole('button')).toBeEnabled();
+});
+
 test('amends the last commit, and asks first when it is pushed', async ({ page }) => {
   const repo = changedRepository();
   git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD');

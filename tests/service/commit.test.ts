@@ -117,6 +117,30 @@ test('a second change during a slow hook is refused, and cancelling releases it'
   expect(git(repo, 'diff', '--cached', '--name-only')).toBe('');
 });
 
+test('a linked worktree sees the running job and is refused while it runs', async () => {
+  const repo = stagedRepository();
+  const linked = join(temporaryFolder(), 'linked');
+  git(repo, 'worktree', 'add', '-q', '-b', 'side', linked);
+  hook(repo, 'pre-commit', 'touch .git/started\nsleep 60');
+  const before = head(repo);
+  const { body: job } = await start(repo);
+  while (!existsSync(join(repo, '.git/started'))) await Bun.sleep(20);
+
+  expect(await service.repoState(linked)).toMatchObject({ job: { id: job.id, status: 'running' } });
+  expect(await service.post('/stage', { repo: linked, paths: ['a.txt'] })).toMatchObject({ status: 400, body: { error: { code: 'BUSY' } } });
+  expect(await start(linked)).toMatchObject({ status: 400, body: { error: { code: 'BUSY' } } });
+
+  // Cancelling from either worktree stops the job of the shared repository.
+  await service.post('/job/cancel', { repo: linked, id: job.id });
+  expect(await finished(repo)).toMatchObject({ id: job.id, status: 'cancelled' });
+  expect(head(repo)).toBe(before);
+  for (;;) {
+    const { status } = await service.post('/unstage', { repo, paths: ['a.txt'] });
+    if (status === 200) break;
+    await Bun.sleep(20);
+  }
+});
+
 test.skipIf(process.platform === 'win32')('a process that a hook leaves in the background does not hold the repository', async () => {
   const repo = stagedRepository();
   hook(repo, 'post-commit', 'sleep 30 &');

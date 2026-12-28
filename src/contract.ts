@@ -640,7 +640,7 @@ export type RepoState = {
   defaultBranch: string | null;
   upstream: { remote: string; branch: string; ahead: number; behind: number } | null;
   remotes: string[];
-  worktrees: { path: string; branch: string | null }[];
+  worktrees: { path: string; branch: string | null; isMain: boolean }[];
   staged: FileEntry[];
   unstaged: FileEntry[];
   conflicted: ConflictedEntry[];

@@ -1,8 +1,8 @@
-import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdirSync, rmSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { git, repository, temporaryFolder, write } from '../service/harness.ts';
 import type { Page } from '@playwright/test';
-import { commitFile, expect, headerMenu, open, test, withRemote } from './fixtures.ts';
+import { commitFile, expect, headerMenu, open, test, withRemote, writeCommitMessage } from './fixtures.ts';
 
 /** `src/app.ts` is partly staged, and `src/util.ts` and `notes.txt` only changed on disk. */
 function changedRepository(): string {
@@ -369,6 +369,98 @@ test('shows another worktree of the repository when picked', async ({ page }) =>
 
   await expect(page.getByTestId('branch-name')).toHaveText('side');
   await expect(page.getByTestId('changes-clean')).toBeVisible();
+});
+
+test('the worktree selector is labelled and marks the main worktree', async ({ page }) => {
+  const repo = changedRepository();
+  git(repo, 'worktree', 'add', '-qb', 'side', join(temporaryFolder(), 'side-tree'));
+  await open(page, repo);
+
+  const select = page.getByTestId('worktree-select');
+  await expect(select.getByRole('button', { name: 'Worktree' })).toBeVisible();
+  await select.getByRole('button').click();
+  await expect(page.getByRole('option')).toHaveCount(2);
+  await expect(page.getByRole('option', { name: /side-tree/ })).toContainText('side');
+  await expect(page.getByRole('option', { name: new RegExp(basename(repo)) })).toContainText('Main');
+});
+
+test('switching worktree keeps the open view', async ({ page }) => {
+  const repo = changedRepository();
+  git(repo, 'worktree', 'add', '-qb', 'side', join(temporaryFolder(), 'side-tree'));
+  await open(page, repo);
+  await page.getByTestId('view-tab-history').click();
+  await expect(page.getByTestId('history-list')).toBeVisible();
+
+  await page.getByTestId('worktree-select').getByRole('button').click();
+  await page.getByRole('option', { name: /side-tree/ }).click();
+
+  await expect(page.getByTestId('branch-name')).toHaveText('side');
+  await expect(page.getByTestId('view-tab-history')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('history-list')).toBeVisible();
+});
+
+test('a chosen worktree ends when the chat folder changes', async ({ page }) => {
+  const repo = changedRepository();
+  git(repo, 'worktree', 'add', '-qb', 'side', join(temporaryFolder(), 'side-tree'));
+  const other = repository({ 'z.txt': 'z\n' });
+  await open(page, repo);
+  await page.getByTestId('worktree-select').getByRole('button').click();
+  await page.getByRole('option', { name: /side-tree/ }).click();
+  await expect(page.getByTestId('branch-name')).toHaveText('side');
+
+  await page.evaluate((folder) => window.harness.setDirectory(folder), other);
+  await expect(page.getByTestId('branch-name')).toHaveText('main');
+  await page.evaluate((folder) => window.harness.setDirectory(folder), repo);
+  await expect(page.getByTestId('branch-name')).toHaveText('main');
+});
+
+test('a commit draft survives switching worktrees from a repository subfolder', async ({ page }) => {
+  const repo = repository({ 'sub/a.txt': 'a\n' });
+  write(repo, 'sub/a.txt', 'b\n');
+  git(repo, 'worktree', 'add', '-qb', 'side', join(temporaryFolder(), 'side-tree'));
+  await open(page, join(repo, 'sub'));
+  await writeCommitMessage(page, 'half a thought');
+
+  await page.getByTestId('worktree-select').getByRole('button').click();
+  await page.getByRole('option', { name: /side-tree/ }).click();
+  await expect(page.getByTestId('branch-name')).toHaveText('side');
+  await page.getByTestId('worktree-select').getByRole('button').click();
+  await page.getByRole('option', { name: new RegExp(basename(repo)) }).click();
+
+  await expect(page.getByTestId('branch-name')).toHaveText('main');
+  await expect(page.getByTestId('commit-message')).toHaveValue('half a thought');
+});
+
+test('a worktree that disappears before it is read can go back to the chat folder', async ({ page }) => {
+  const repo = changedRepository();
+  const tree = join(temporaryFolder(), 'side-tree');
+  git(repo, 'worktree', 'add', '-qb', 'side', tree);
+  await open(page, repo);
+  await page.getByTestId('worktree-select').getByRole('button').click();
+  rmSync(tree, { recursive: true, force: true });
+  await page.getByRole('option', { name: /side-tree/ }).click();
+
+  await expect(page.getByTestId('repo-error')).toBeVisible();
+  await page.getByTestId('worktree-back-button').click();
+  await expect(page.getByTestId('branch-name')).toHaveText('main');
+  await expect(page.getByTestId('changes-file-row-unstaged-notes.txt')).toBeVisible();
+});
+
+test('a worktree of a repository in a folder holding several can be opened and left', async ({ page }) => {
+  const folder = folderOfRepositories();
+  const tree = join(temporaryFolder(), 'web-side');
+  git(join(folder, 'web'), 'worktree', 'add', '-q', '-b', 'side', tree);
+  await open(page, folder);
+
+  await page.getByTestId('changes-repo-toggle-unstaged-web').hover();
+  await page.getByTestId('changes-repo-menu-button-unstaged-web').click();
+  await page.getByRole('menuitem', { name: /Open worktree web-side/ }).click();
+
+  await expect(page.getByTestId('branch-name')).toHaveText('side');
+  await expect(page.getByTestId('worktree-back-button')).toBeVisible();
+  await page.getByTestId('worktree-back-button').click();
+  await expect(page.getByTestId('changes-repo-toggle-unstaged-web')).toBeVisible();
+  await expect(page.getByTestId('worktree-back-button')).toHaveCount(0);
 });
 
 test('initializes a folder that has no repository', async ({ page }) => {

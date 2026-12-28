@@ -126,6 +126,19 @@ posix('fetches a repository once in ten minutes, unless it is resumed', async ()
   expect(fetches()).toHaveLength(2);
 });
 
+posix('shares one fetch cooldown across the worktrees of a repository', async () => {
+  const { repo, fetches } = withRemote();
+  const worktree = join(temporaryFolder(), 'side');
+  git(repo, 'worktree', 'add', '-q', '-b', 'side', worktree);
+
+  await autoFetch(repo);
+  await otherTurnDone();
+  await autoFetch(worktree);
+  await otherTurnDone();
+
+  expect(fetches()).toHaveLength(1);
+});
+
 posix('fetches repositories one after another, and each only once however often it is asked', async () => {
   const first = withRemote();
   const second = withRemote();

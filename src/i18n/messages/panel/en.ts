@@ -151,6 +151,10 @@ const en = {
   'states.notRefreshed': 'Not refreshed: {reason}',
   'states.serviceNotAnswering': 'the Git service does not answer.',
   'states.lostTrack': 'Git+ lost track of this action. Check the repository.',
+  'worktree.label': 'Worktree',
+  'worktree.main': 'Main',
+  'worktree.back': 'Back to chat folder',
+  'worktree.open': 'Open worktree {name}',
 
   'details.gitSaid': 'What Git said',
   'details.more': '{count} more',

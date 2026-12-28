@@ -1,5 +1,5 @@
 import type { AutoFetchPause } from '../contract.ts';
-import { git, nulItems, runGit } from './git.ts';
+import { git, gitCommonFolder, nulItems, runGit } from './git.ts';
 import { AUTH_FAILED, isAnyJobRunning, kill, spawnGit } from './jobs.ts';
 
 const EVERY_MS = 10 * 60_000;
@@ -10,44 +10,46 @@ const WAIT_MS = 90_000;
 // Commits and remote-tracking branches only, whatever the user's settings say a fetch also does.
 const ARGS = ['fetch', '--no-write-fetch-head', '--no-auto-maintenance', '--no-prune', '--no-tags', '--no-recurse-submodules', '--'];
 
-// All of it is lost with the service, and then the next request simply fetches.
+// All of it is lost with the service, and then the next request simply fetches. Keyed by the shared Git folder,
+// because linked worktrees share the branches a fetch moves.
 const lastStarts = new Map<string, number>();
 const paused = new Map<string, AutoFetchPause>();
 // When each waiting repository was last asked for.
 const waiting = new Map<string, number>();
 let queue = Promise.resolve();
-let current: { root: string; stop: AbortController; ended: Promise<void> } | undefined;
+let current: { key: string; root: string; stop: AbortController; ended: Promise<void> } | undefined;
 
-export const autoFetchPause = (root: string) => paused.get(root);
+export const autoFetchPause = (root: string) => paused.get(gitCommonFolder(root));
 
 export function resumeAutoFetch(root: string): void {
-  paused.delete(root);
+  paused.delete(gitCommonFolder(root));
 }
 
 /** Fetches in the background when the repository is due for it. Repositories take turns. */
 export function startAutoFetch(root: string, { isResumed = false, limitMs = LIMIT_MS } = {}): void {
+  const key = gitCommonFolder(root);
   if (isResumed) {
-    resumeAutoFetch(root);
-    lastStarts.delete(root);
+    paused.delete(key);
+    lastStarts.delete(key);
   }
-  const isDue = Date.now() - (lastStarts.get(root) ?? -EVERY_MS) >= EVERY_MS;
+  const isDue = Date.now() - (lastStarts.get(key) ?? -EVERY_MS) >= EVERY_MS;
   // A job of any repository, because linked worktrees share the branches a fetch would lock.
-  if (!isDue || paused.has(root) || current?.root === root || isAnyJobRunning()) return;
-  const isQueued = waiting.has(root);
-  waiting.set(root, Date.now());
+  if (!isDue || paused.has(key) || current?.key === key || isAnyJobRunning()) return;
+  const isQueued = waiting.has(key);
+  waiting.set(key, Date.now());
   if (isQueued) return;
   // Such as a folder that was deleted meanwhile. The other repositories still get their turn.
-  queue = queue.then(() => fetchInTurn(root, limitMs)).catch((error) => console.error(`failed to fetch ${root} in the background`, error));
+  queue = queue.then(() => fetchInTurn(root, key, limitMs)).catch((error) => console.error(`failed to fetch ${root} in the background`, error));
 }
 
-async function fetchInTurn(root: string, limitMs: number): Promise<void> {
+async function fetchInTurn(root: string, key: string, limitMs: number): Promise<void> {
   // A fetch, pull or push that started meanwhile has emptied the queue.
-  const askedAt = waiting.get(root);
-  waiting.delete(root);
+  const askedAt = waiting.get(key);
+  waiting.delete(key);
   if (askedAt === undefined || Date.now() - askedAt > WAIT_MS || isAnyJobRunning()) return;
-  lastStarts.set(root, Date.now());
+  lastStarts.set(key, Date.now());
   const stop = new AbortController();
-  current = { root, stop, ended: fetchRemotes(root, stop.signal, limitMs) };
+  current = { key, root, stop, ended: fetchRemotes(root, key, stop.signal, limitMs) };
   try {
     await current.ended;
   } finally {
@@ -56,7 +58,7 @@ async function fetchInTurn(root: string, limitMs: number): Promise<void> {
 }
 
 /** One command for each remote, because Git 2.30 writes `FETCH_HEAD` under `--all` even when told not to. */
-async function fetchRemotes(root: string, signal: AbortSignal, limitMs: number): Promise<void> {
+async function fetchRemotes(root: string, key: string, signal: AbortSignal, limitMs: number): Promise<void> {
   const [remotes, skipped] = await Promise.all([git(root, ['remote']), remotesToSkip(root)]);
   for (const remote of remotes.toString('utf8').split('\n').filter(Boolean)) {
     if (skipped.has(remote)) continue;
@@ -66,11 +68,11 @@ async function fetchRemotes(root: string, signal: AbortSignal, limitMs: number):
     signal.addEventListener('abort', () => kill(child));
     // Without a pause it would start over every ten minutes and never finish.
     const limit = setTimeout(() => {
-      paused.set(root, 'too-long');
+      paused.set(key, 'too-long');
       kill(child);
     }, limitMs);
     const { isDone, output } = await result.finally(() => clearTimeout(limit));
-    if (!isDone && AUTH_FAILED.test(output)) paused.set(root, 'sign-in');
+    if (!isDone && AUTH_FAILED.test(output)) paused.set(key, 'sign-in');
   }
 }
 
@@ -103,8 +105,8 @@ async function remotesToSkip(root: string): Promise<Set<string>> {
 export async function stopAutoFetch(): Promise<void> {
   waiting.clear();
   if (!current) return;
-  const { root, stop, ended } = current;
-  lastStarts.delete(root);
+  const { key, stop, ended } = current;
+  lastStarts.delete(key);
   stop.abort();
   // A failure to start it has already been reported by its turn.
   await ended.catch(() => {});

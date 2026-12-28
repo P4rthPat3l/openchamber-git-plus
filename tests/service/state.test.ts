@@ -179,9 +179,18 @@ describe('repository facts', () => {
     expect(state.stashCount).toBe(1);
     expect(state.defaultBranch).toBe('main');
     expect(state.worktrees).toEqual([
-      { path: repo, branch: 'main' },
-      { path: worktree, branch: 'side' },
+      { path: repo, branch: 'main', isMain: true },
+      { path: worktree, branch: 'side', isMain: false },
     ]);
+  });
+
+  test('omits a broken worktree whose folder remains', async () => {
+    const repo = repository({ 'a.txt': 'one\n' });
+    const tree = join(temporaryFolder(), 'broken');
+    git(repo, 'worktree', 'add', '-q', '-b', 'side', tree);
+    rmSync(join(tree, '.git'));
+
+    expect((await service.repoState(repo)).worktrees).toEqual([{ path: repo, branch: 'main', isMain: true }]);
   });
 
   test('a branch tracking a local branch has no upstream', async () => {
