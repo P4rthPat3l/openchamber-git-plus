@@ -38,6 +38,9 @@ export function CommitBox(props: {
   onHeight: (height: number | null) => void;
   /** Another view covers it, where it cannot be measured. */
   isHidden: boolean;
+  /** The message generation for this folder is still pending, possibly from before the panel closed. */
+  isGenerating: boolean;
+  onGenerate: (repos: Repo[]) => void;
   /** The result toast of Commit on a new branch, owned by App. */
   onNotice: (notice: BranchNotice) => void;
 }) {
@@ -48,7 +51,8 @@ export function CommitBox(props: {
   // The message of a stopped merge or rebase, once it is edited. It belongs to that one stop.
   const [edited, setEdited] = useState<{ id: string; text: string }>();
   const [failures, setFailures] = useState<Failure[]>([]);
-  const [isGenerating, setGenerating] = useState(false);
+  const [isNewBranchGenerating, setNewBranchGenerating] = useState(false);
+  const isGenerating = props.isGenerating || isNewBranchGenerating;
   const [isNewBranchFlow, setNewBranchFlow] = useState(false);
   const [isFormFocused, setFormFocused] = useState(false);
   const [collapse, setCollapse] = useState<'auto' | 'open' | 'collapsed'>('auto');
@@ -243,17 +247,7 @@ export function CommitBox(props: {
     });
   };
 
-  const generate = async () => {
-    setGenerating(true);
-    try {
-      const text = await generateMessage(host, withStaged);
-      // An answer for a folder that is no longer open must not replace the draft kept for it.
-      if (field.current) setMessage(text);
-    } catch (error) {
-      await host.toast({ kind: 'error', message: t('toast.couldNotGenerate', { message: toFailure(error).message }) });
-    }
-    setGenerating(false);
-  };
+  const generate = () => props.onGenerate(withStaged);
 
   /** Text the user typed is only replaced after they agree. */
   const askToGenerate = () => {
@@ -398,7 +392,7 @@ export function CommitBox(props: {
     try {
       let text = message.trim();
       if (!text) {
-        setGenerating(true);
+        setNewBranchGenerating(true);
         try {
           const generated = (await generateMessage(host, [repo])).trim();
           if (!isOpen.current) return;
@@ -413,7 +407,7 @@ export function CommitBox(props: {
           await host.toast({ kind: 'error', message: t('toast.couldNotGenerate', { message: toFailure(error).message }) });
           return;
         } finally {
-          if (isOpen.current) setGenerating(false);
+          if (isOpen.current) setNewBranchGenerating(false);
         }
       }
       if (!isOpen.current) return;

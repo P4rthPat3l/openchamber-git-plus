@@ -13,6 +13,7 @@ export type Host = Pick<
   | 'listWorktrees'
   | 'compose'
   | 'generate'
+  | 'onLateGenerateResult'
   | 'writeClipboard'
   | 'openUrl'
   | 'toast'
@@ -20,7 +21,7 @@ export type Host = Pick<
   | 'openSession'
   | 'setBadge'
 > & {
-  storage: Pick<HostClient['storage'], 'get' | 'set'>;
+  storage: Pick<HostClient['storage'], 'get' | 'set' | 'delete' | 'keys'>;
   serviceRequest: (request: { method: 'POST'; path: string; body: string }) => Promise<{ status: number; body: string }>;
 };
 

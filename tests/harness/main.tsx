@@ -1,6 +1,6 @@
 // A stand-in for OpenChamber: the real panel, with host calls answered in the page.
 import { HostRequestError } from '@openchamber/sdk';
-import type { ComposeRequest, GenerateRequest, GuestSessionActivity, GuestSessionsSnapshot, HostRequestErrorCode, HostThemeTokens, JsonValue, PromptRequest } from '@openchamber/sdk';
+import type { ComposeRequest, GenerateRequest, GuestSessionActivity, GuestSessionsSnapshot, HostRequestErrorCode, HostThemeTokens, JsonValue, LateGenerateResult, PromptRequest } from '@openchamber/sdk';
 import { createRoot } from 'react-dom/client';
 import { App } from '../../src/panel/App.tsx';
 import type { Host } from '../../src/panel/service.ts';
@@ -21,6 +21,13 @@ declare global {
       prompts: GenerateRequest[];
       /** What the next generate answers. An error makes it fail. */
       generated: string | Error | ((request: GenerateRequest) => string);
+      /** Hold generate calls until `answerGenerate` or `failGenerate` resolves one. */
+      holdGenerates: boolean;
+      answerGenerate: (index: number, text: string) => void;
+      failGenerate: (index: number, message: string) => void;
+      /** Close or reopen the extension frame, as switching projects can do. */
+      closePanel: () => void;
+      openPanel: () => void;
       /** The number on the rail icon. */
       badge: number | null;
       setActivity: (activity: GuestSessionActivity) => void;
@@ -123,6 +130,52 @@ const localeListeners = new Set<(locale: string) => void>();
 const isActivity = (value: string): value is GuestSessionActivity =>
   ['unknown', 'idle', 'running', 'retrying', 'waiting-permission', 'waiting-question'].includes(value);
 
+type HeldGenerate = { request: GenerateRequest; directory: string | null; document: number; resolve: (text: string) => void; reject: (error: Error) => void };
+const heldGenerates = new Map<number, HeldGenerate>();
+const keptLate: { directory: string | null; result: LateGenerateResult }[] = [];
+const lateListeners = new Set<(result: LateGenerateResult) => void>();
+let panelDocument = 0;
+let root: ReturnType<typeof createRoot> | null = null;
+const container = document.getElementById('root');
+
+const keepOrDeliverLate = (ownerDirectory: string | null, result: LateGenerateResult) => {
+  const listener = [...lateListeners].at(-1);
+  if (!root || directory !== ownerDirectory || !listener) {
+    keptLate.push({ directory: ownerDirectory, result });
+    return;
+  }
+  listener(result);
+};
+
+const drainKeptLate = () => {
+  if (!root || lateListeners.size === 0) return;
+  for (let index = 0; index < keptLate.length; ) {
+    const entry = keptLate[index];
+    const listener = [...lateListeners].at(-1);
+    if (!entry || entry.directory !== directory || !listener) {
+      index += 1;
+      continue;
+    }
+    keptLate.splice(index, 1);
+    listener(entry.result);
+  }
+};
+
+const settleGenerate = (index: number, outcome: { text: string } | { error: string }) => {
+  const held = heldGenerates.get(index);
+  if (!held) throw new Error(`No held generate at index ${index}`);
+  heldGenerates.delete(index);
+  if (root && panelDocument === held.document) {
+    if ('error' in outcome) held.reject(new Error(outcome.error));
+    else held.resolve(outcome.text);
+    return;
+  }
+  const result: LateGenerateResult = 'error' in outcome
+    ? { request: held.request, ok: false, code: 'HOST_REJECTED', error: outcome.error }
+    : { request: held.request, ok: true, result: { text: outcome.text } };
+  keepOrDeliverLate(held.directory, result);
+};
+
 window.harness = {
   stored,
   clipboard: [],
@@ -134,6 +187,11 @@ window.harness = {
   sessions: [],
   prompts: [],
   generated: 'feat: generated message',
+  holdGenerates: false,
+  answerGenerate: (index, text) => settleGenerate(index, { text }),
+  failGenerate: (index, message) => settleGenerate(index, { error: message }),
+  closePanel: () => closePanel(),
+  openPanel: () => openPanel(),
   badge: null,
   setActivity: (next) => {
     activity = next;
@@ -184,6 +242,11 @@ const host: Host = {
       stored.set(key, value);
       session?.setItem(key, JSON.stringify(value));
     },
+    delete: async (key) => {
+      stored.delete(key);
+      session?.removeItem(key);
+    },
+    keys: async () => [...stored.keys()],
   },
   onSession: (listener) => {
     listener(params.has('busy') ? { id: 's', title: 'Chat', busy: true } : null);
@@ -237,11 +300,27 @@ const host: Host = {
   openSession: async (id) => {
     window.harness.sessions.push(id);
   },
-  generate: async (request) => {
-    window.harness.prompts.push(request);
+  onLateGenerateResult: (listener) => {
+    lateListeners.add(listener);
+    drainKeptLate();
+    return () => {
+      lateListeners.delete(listener);
+    };
+  },
+  generate: (request) => {
+    const index = window.harness.prompts.push(request) - 1;
+    if (window.harness.holdGenerates) {
+      return new Promise((resolve, reject) => {
+        heldGenerates.set(index, { request, directory, document: panelDocument, resolve: (text) => resolve({ text }), reject });
+      });
+    }
     const { generated } = window.harness;
-    if (generated instanceof Error) throw generated;
-    return { text: typeof generated === 'function' ? generated(request) : generated };
+    try {
+      if (generated instanceof Error) return Promise.reject(generated);
+      return Promise.resolve({ text: typeof generated === 'function' ? generated(request) : generated });
+    } catch (error) {
+      return Promise.reject(error);
+    }
   },
   setBadge: async (count) => {
     window.harness.badge = count;
@@ -257,5 +336,16 @@ const host: Host = {
   },
 };
 
-const container = document.getElementById('root');
-if (container) createRoot(container).render(<App host={host} />);
+function openPanel() {
+  if (!container || root) return;
+  panelDocument += 1;
+  root = createRoot(container);
+  root.render(<App host={host} />);
+}
+
+function closePanel() {
+  root?.unmount();
+  root = null;
+}
+
+openPanel();

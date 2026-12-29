@@ -1,22 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n.ts';
 import { toFailure, type Host } from '../service.ts';
+import { folderStorageKey } from '../storage-key.ts';
 
 const WRITE_DELAY_MS = 300;
 
-/** Storage keys hold 128 characters and a path can be longer. An http origin has no `crypto.subtle`, so this is FNV-1a. */
-function draftKey(folder: string): string {
-  let hash = 0xcbf29ce484222325n;
-  for (const byte of new TextEncoder().encode(folder)) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
-  return `draft.${hash.toString(16)}`;
-}
+/** The draft of a folder, shared with a generation that finishes in another folder. */
+export const draftStorageKey = (folder: string) => folderStorageKey('draft', folder);
 
 /** The unfinished commit message of a folder, kept after Git+ closes. */
 export function useDraft(host: Host, folder: string | null) {
   const [draft, setDraft] = useState<{ key: string; text: string }>();
   const typed = useRef<string>(null);
   const pending = useRef<{ key: string; timer: number; write: () => void }>(undefined);
-  const key = folder === null ? null : draftKey(folder);
+  const key = folder === null ? null : draftStorageKey(folder);
   const openKey = useRef(key);
   openKey.current = key;
 

@@ -21,6 +21,7 @@ import { ChangeList, type ListHandle, type ListPane } from './changes/ChangeList
 import { CompareList, type ComparePick } from './compare/CompareList.tsx';
 import { CommitBox } from './changes/CommitBox.tsx';
 import { useDraft } from './changes/draft.ts';
+import { useCommitGeneration } from './changes/generation.ts';
 import { isActionable, listGroups, listRows, type Grouping, type ListRow, type Repo, type Selection, type Sort } from './changes/rows.ts';
 import { blockedBy, repoCommands } from './commands.ts';
 import { dropFinished, type ChoiceStore } from './conflicts/choices.ts';
@@ -197,6 +198,7 @@ export function App({ host }: { host: Host }) {
   const isBusy = actions.isBusy || repos.some(({ state }) => state.job?.status === 'running');
   const draftFolder = answer?.kind === 'repo' ? answer.root : answer?.kind === 'repos' ? answer.folder : null;
   const [draft, setDraft] = useDraft(host, draftFolder);
+  const generation = useCommitGeneration(host, hostFolder, draftFolder, setDraft);
   const sync = syncCommands(host, viewId, actions, isMulti);
   const showView = (root: string, name: ViewName) => {
     setStashPick(null);
@@ -996,6 +998,8 @@ export function App({ host }: { host: Host }) {
                 height={layout.commitHeight}
                 onHeight={(commitHeight) => changeLayout({ commitHeight })}
                 isHidden={view !== 'changes'}
+                isGenerating={generation.isGenerating}
+                onGenerate={generation.start}
                 onNotice={(notice) => setBranchNotice({ folder, notice })}
               />
             </div>

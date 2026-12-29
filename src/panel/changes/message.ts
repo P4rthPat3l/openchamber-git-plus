@@ -1,3 +1,4 @@
+import type { GenerateRequest } from '@openchamber/sdk';
 import type { PromptAnswer } from '../../contract.ts';
 import { LOCALE_NAMES } from '../../i18n/locale.ts';
 import { getPanelLocale } from '../i18n.ts';
@@ -30,28 +31,56 @@ Rules:
 - Answer with the numbers of the files only, separated by commas.`;
 
 type StagedFile = PromptAnswer['files'][number];
+export type RepoPrompt = { name: string; root: string };
 
-/** Writes a commit message with the Small Model. When the staged diffs are too long for it, it first chooses which to read. */
-export async function generateMessage(host: Host, repos: Repo[]): Promise<string> {
+/** The staged files of the repositories, named with their repository when there are several. */
+export async function readStagedFiles(host: Host, repos: RepoPrompt[]): Promise<StagedFile[]> {
   const files: StagedFile[] = [];
-  for (const { name, state } of repos) {
-    const answer = await post<PromptAnswer>(host, '/prompt', { repo: state.root });
+  for (const { name, root } of repos) {
+    const answer = await post<PromptAnswer>(host, '/prompt', { repo: root });
     files.push(...answer.files.map((file) => (repos.length > 1 ? { ...file, name: `${name}/${file.name}` } : file)));
   }
-  const list = files.map(({ name, size }, index) => `${index + 1}. ${name} (diff of ${size} characters)`).join('\n');
-  const isWhole = files.reduce((total, { name, size }) => total + name.length + size, 0) <= MAX_DIFFS;
-  const read = isWhole ? files : await chooseFiles(host, files, list);
-  const prompt = `${isWhole ? '' : `All staged files:\n${list.slice(0, MAX_LIST)}\n\nDiffs of the most important ones:\n`}${shareRoom(read)}`;
-  const { text } = await host.generate({ prompt: prompt.slice(0, MAX_PROMPT), system: writePrompt(), maxOutputTokens: 500 });
-  return text.trim();
+  return files;
 }
 
-async function chooseFiles(host: Host, files: StagedFile[], list: string): Promise<StagedFile[]> {
-  const { text } = await host.generate({ prompt: list.slice(0, MAX_PROMPT), system: CHOOSE, maxOutputTokens: 500 });
-  const chosen = [...new Set(text.match(/\d+/g))].flatMap((number) => files[Number(number) - 1] ?? []);
+const fileList = (files: StagedFile[]) =>
+  files.map(({ name, size }, index) => `${index + 1}. ${name} (diff of ${size} characters)`).join('\n');
+
+/** Whether all the staged diffs fit in one message request. */
+export const isWholeMessage = (files: StagedFile[]) =>
+  files.reduce((total, { name, size }) => total + name.length + size, 0) <= MAX_DIFFS;
+
+/** The request that chooses which files to read when their diffs do not all fit. */
+export function chooseRequest(files: StagedFile[]): GenerateRequest {
+  return { prompt: fileList(files).slice(0, MAX_PROMPT), system: CHOOSE, maxOutputTokens: 500 };
+}
+
+/** The request that writes the message. `choice` is the answer to `chooseRequest`, when one was needed. */
+export function messageRequest(files: StagedFile[], choice?: string): GenerateRequest {
+  const isWhole = isWholeMessage(files);
+  const list = fileList(files);
+  const read = isWhole ? files : chooseFiles(files, choice ?? '');
+  const prompt = `${isWhole ? '' : `All staged files:\n${list.slice(0, MAX_LIST)}\n\nDiffs of the most important ones:\n`}${shareRoom(read)}`;
+  return { prompt: prompt.slice(0, MAX_PROMPT), system: writePrompt(), maxOutputTokens: 500 };
+}
+
+function chooseFiles(files: StagedFile[], answer: string): StagedFile[] {
+  const chosen = [...new Set(answer.match(/\d+/g))].flatMap((number) => files[Number(number) - 1] ?? []);
   // An answer without a usable number still gets a message, from the files that fit best.
   const read = chosen.length > 0 ? chosen : files.toSorted((a, b) => a.size - b.size);
   return read.slice(0, MAX_READ);
+}
+
+/** Writes a commit message with the Small Model. When the staged diffs are too long for it, it first chooses which to read. */
+export async function generateMessage(host: Host, repos: Repo[]): Promise<string> {
+  const files = await readStagedFiles(host, repos.map(({ name, state }) => ({ name, root: state.root })));
+  if (isWholeMessage(files)) {
+    const { text } = await host.generate(messageRequest(files));
+    return text.trim();
+  }
+  const { text: choice } = await host.generate(chooseRequest(files));
+  const { text } = await host.generate(messageRequest(files, choice));
+  return text.trim();
 }
 
 /** Derives the branch name of a new-branch commit from its message title. */

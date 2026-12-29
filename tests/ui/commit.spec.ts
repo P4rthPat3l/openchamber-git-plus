@@ -22,6 +22,14 @@ function changedRepository(): string {
   return repo;
 }
 
+/** A repository on `main` with one staged edit. */
+function stagedRepository(): string {
+  const repo = identify(repository({ 'a.txt': 'a\n' }));
+  write(repo, 'a.txt', 'a changed\n');
+  git(repo, 'add', 'a.txt');
+  return repo;
+}
+
 /** Two changed blocks, far enough apart to stay apart. */
 function twoBlocks(): string {
   const lines = Array.from({ length: 20 }, (_, index) => `line ${index + 1}`);
@@ -604,6 +612,137 @@ test('generate reads the start of each file when the model chooses none', async 
   expect(compose?.prompt).toContain('+the real change');
   expect(compose?.prompt).toMatch(/dist\/main\.js, the first \d{5} of \d{6} characters:/);
   expect(compose?.prompt.length).toBeLessThanOrEqual(64_000);
+});
+
+test('generate keeps its pending message while another folder is open', async ({ page }) => {
+  const repo = stagedRepository();
+  const other = identify(repository({ 'other.txt': 'other\n' }));
+  write(other, 'other.txt', 'other changed\n');
+  git(other, 'add', 'other.txt');
+  await open(page, repo);
+  await page.evaluate(() => {
+    window.harness.holdGenerates = true;
+  });
+  await page.getByTestId('commit-generate-button').click();
+  await expect.poll(() => page.evaluate(() => window.harness.prompts.length)).toBe(1);
+  await expect(message(page)).not.toBeEditable();
+
+  await page.evaluate((folder) => window.harness.setDirectory(folder), other);
+  await expect(row(page, 'staged', 'other.txt')).toBeVisible();
+  await page.evaluate((folder) => window.harness.setDirectory(folder), repo);
+  await expect(row(page, 'staged', 'a.txt')).toBeVisible();
+  await expect(message(page)).not.toBeEditable();
+  expect(await page.evaluate(() => window.harness.prompts.length)).toBe(1);
+
+  await page.evaluate(() => window.harness.answerGenerate(0, 'feat(commit): kept its place'));
+  await expect(message(page)).toHaveValue('feat(commit): kept its place');
+  await expect(message(page)).toBeEditable();
+});
+
+test('a generation that finishes while another folder is open saves its message for return', async ({ page }) => {
+  const repo = stagedRepository();
+  const other = identify(repository({ 'other.txt': 'other\n' }));
+  write(other, 'other.txt', 'other changed\n');
+  git(other, 'add', 'other.txt');
+  await open(page, repo);
+  await page.evaluate(() => {
+    window.harness.holdGenerates = true;
+  });
+  await page.getByTestId('commit-generate-button').click();
+  await expect.poll(() => page.evaluate(() => window.harness.prompts.length)).toBe(1);
+
+  await page.evaluate((folder) => window.harness.setDirectory(folder), other);
+  await expect(row(page, 'staged', 'other.txt')).toBeVisible();
+  await page.evaluate(() => window.harness.answerGenerate(0, 'feat(commit): saved while away'));
+  await expect.poll(() => page.evaluate(() => [...window.harness.stored.values()])).toContain('feat(commit): saved while away');
+
+  await page.evaluate((folder) => window.harness.setDirectory(folder), repo);
+  await expect(message(page)).toHaveValue('feat(commit): saved while away');
+  await expect(message(page)).toBeEditable();
+});
+
+test('generate resumes with its pending state when the panel reopens', async ({ page }) => {
+  const repo = stagedRepository();
+  await open(page, repo);
+  await page.evaluate(() => {
+    window.harness.holdGenerates = true;
+  });
+  await page.getByTestId('commit-generate-button').click();
+  await expect.poll(() => page.evaluate(() => window.harness.prompts.length)).toBe(1);
+
+  await page.evaluate(() => window.harness.closePanel());
+  await page.evaluate(() => window.harness.openPanel());
+  await expect(message(page)).not.toBeEditable();
+  expect(await page.evaluate(() => window.harness.prompts.length)).toBe(1);
+
+  await page.evaluate(() => window.harness.answerGenerate(0, 'feat(commit): resumed'));
+  await expect(message(page)).toHaveValue('feat(commit): resumed');
+  await expect(message(page)).toBeEditable();
+});
+
+test('a generated message that finishes while the panel is closed fills the message on return', async ({ page }) => {
+  const repo = stagedRepository();
+  await open(page, repo);
+  await page.evaluate(() => {
+    window.harness.holdGenerates = true;
+  });
+  await page.getByTestId('commit-generate-button').click();
+  await expect.poll(() => page.evaluate(() => window.harness.prompts.length)).toBe(1);
+
+  await page.evaluate(() => window.harness.closePanel());
+  await page.evaluate(() => window.harness.answerGenerate(0, 'feat(commit): answered while away'));
+  await page.evaluate(() => window.harness.openPanel());
+  await expect(message(page)).toHaveValue('feat(commit): answered while away');
+  await expect(message(page)).toBeEditable();
+  await expect
+    .poll(() => page.evaluate(() => [...window.harness.stored.values()]))
+    .toContain('feat(commit): answered while away');
+
+  await page.reload();
+  await expect(message(page)).toHaveValue('feat(commit): answered while away');
+  await expect(message(page)).toBeEditable();
+});
+
+test('a large-diff generation resumes after choosing files while the panel is closed', async ({ page }) => {
+  const repo = identify(repository({ 'dist/main.js': 'old\n', 'src/app.ts': 'old\n' }));
+  write(repo, 'dist/main.js', 'built '.repeat(20_000));
+  write(repo, 'src/app.ts', 'the real change\n');
+  git(repo, 'add', '-A');
+  await open(page, repo);
+  await page.evaluate(() => {
+    window.harness.holdGenerates = true;
+  });
+  await page.getByTestId('commit-generate-button').click();
+  await expect.poll(() => page.evaluate(() => window.harness.prompts.length)).toBe(1);
+
+  await page.evaluate(() => window.harness.closePanel());
+  await page.evaluate(() => window.harness.answerGenerate(0, '2'));
+  await page.evaluate(() => window.harness.openPanel());
+  await expect.poll(() => page.evaluate(() => window.harness.prompts.length)).toBe(2);
+  expect(await page.evaluate(() => window.harness.prompts[1]?.prompt)).toContain('+the real change');
+
+  await page.evaluate(() => window.harness.answerGenerate(1, 'fix(app): chosen again'));
+  await expect(message(page)).toHaveValue('fix(app): chosen again');
+  await expect(message(page)).toBeEditable();
+});
+
+test('a failed generation that finishes while the panel is closed reports when it opens', async ({ page }) => {
+  const repo = stagedRepository();
+  await open(page, repo);
+  await page.evaluate(() => {
+    window.harness.holdGenerates = true;
+  });
+  await page.getByTestId('commit-generate-button').click();
+  await expect.poll(() => page.evaluate(() => window.harness.prompts.length)).toBe(1);
+
+  await page.evaluate(() => window.harness.closePanel());
+  await page.evaluate(() => window.harness.failGenerate(0, 'No Small Model is set'));
+  await page.evaluate(() => window.harness.openPanel());
+  await expect
+    .poll(() => page.evaluate(() => window.harness.toasts))
+    .toContain('Could not generate a message: No Small Model is set');
+  await expect(message(page)).toBeEditable();
+  await expect(message(page)).toHaveValue('');
 });
 
 for (const [name, query] of [
