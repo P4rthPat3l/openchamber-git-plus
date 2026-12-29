@@ -2,6 +2,7 @@ import {
   RiArrowDownLine,
   RiArrowLeftLine,
   RiArrowUpLine,
+  RiDeleteBinLine,
   RiFolderLine,
   RiGitCommitLine,
   RiRefreshLine,
@@ -10,8 +11,8 @@ import {
 import type { HostThemeMode } from '@openchamber/sdk';
 import { applyHostReady } from '@openchamber/sdk/ui';
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import type { AutoFetchPause, ChangedFile, LogAnswer, LogCommit, LogRequest } from '../contract.ts';
-import { useActions, type Target } from './actions.ts';
+import type { AutoFetchPause, ChangedFile, LogAnswer, LogCommit, LogRequest, RepoState } from '../contract.ts';
+import { fileCountLabel, useActions, type Target } from './actions.ts';
 import { useAgentGuard } from './agents.ts';
 import { useAutoFetch } from './auto-fetch.ts';
 import { Banners, JobBar, runningJob } from './Banners.tsx';
@@ -28,6 +29,7 @@ import { ConflictPane } from './conflicts/ConflictPane.tsx';
 import { ConflictOverview } from './conflicts/Overview.tsx';
 import { ContextMenu, type MenuAt } from './ContextMenu.tsx';
 import { Dialog } from './Dialog.tsx';
+import { fileList } from './details.tsx';
 import { DiffPane, type DiffMode } from './diff/DiffPane.tsx';
 import { commitItems } from './history/commands.ts';
 import { EditCommits, hasEdits, type CommitEdit } from './history/EditCommits.tsx';
@@ -49,7 +51,7 @@ import { Failure, NoRepository, StaleNote } from './States.tsx';
 import { syncCommands } from './sync.ts';
 import { Toasts, type BranchNotice } from './Toasts.tsx';
 import { ViewTabs, type ViewName } from './ViewTabs.tsx';
-import { worktreeOptions } from './worktrees.ts';
+import { worktreeHoldsFolder, worktreeOptions } from './worktrees.ts';
 
 // Above this many files the list opens as a tree and shows its filter.
 const MANY_FILES = 50;
@@ -279,11 +281,43 @@ export function App({ host }: { host: Host }) {
     setComparePick(null);
     setFileHistory(undefined);
   };
+  const leaveWorktree = () => {
+    setWorktree(undefined);
+    setRepoView(undefined);
+    clearPicks();
+  };
   const openWorktree = (path: string) => {
     if (!hostFolder || isBusy) return;
     clearPicks();
     setWorktree({ of: hostFolder, path, isMulti: true });
     setRepoView(undefined);
+  };
+  const deleteWorktree = (repo: RepoState) => {
+    if (isBusy) return;
+    const files = [...new Set([...repo.conflicted, ...repo.staged, ...repo.unstaged].map(({ path }) => path))];
+    const total = files.length + repo.hidden;
+    const listed = files.slice(0, 200);
+    const extra = total - listed.length;
+    const details =
+      listed.length > 0
+        ? fileList([...listed, ...(extra > 0 ? [t('history.andMore', { files: fileCountLabel(extra) })] : [])])
+        : undefined;
+    const name = baseName(repo.root);
+    actions.ask({
+      testId: 'worktree-delete-dialog',
+      title: t('worktree.delete.title', { name }),
+      body: `${t('worktree.delete.body', { path: repo.root })} ${total > 0 ? t('worktree.delete.changes', { files: fileCountLabel(total) }) : t('worktree.delete.clean')}${actions.warning}`,
+      details,
+      confirmLabel: t('worktree.delete.confirm'),
+      isDestructive: true,
+      onConfirm: () => {
+        void actions.write(t('worktree.delete.action'), async () => {
+          await post(host, '/worktree/delete', { repo: repo.root, path: repo.root });
+          leaveWorktree();
+          void host.toast({ kind: 'success', message: t('worktree.delete.done', { name }) });
+        });
+      },
+    });
   };
   const commands = repoCommands({
     host,
@@ -515,6 +549,15 @@ export function App({ host }: { host: Host }) {
     (repo !== undefined && repo.worktrees.length > 1) ||
     (worktree !== undefined && (repo !== undefined ? worktree.isMulti === true : answer !== undefined || failure !== undefined));
   const showWorktreeBack = worktree !== undefined && showWorktreeBar && (repo === undefined || worktree.isMulti === true);
+  const shownWorktree = repo?.worktrees.find(({ path }) => path === repo.root);
+  const canDeleteWorktree =
+    showWorktreeBar &&
+    repo !== undefined &&
+    shownWorktree !== undefined &&
+    !shownWorktree.isMain &&
+    hostFolder !== null &&
+    hostFolder !== undefined &&
+    !worktreeHoldsFolder(repo.root, hostFolder);
   const isSplit = hasList && isWide;
   // A narrow diff covers the sidebar.
   const isCovered = !isWide && (shownDiff !== null || shownCommit !== null || shownEdit !== null || conflicted !== null);
@@ -738,17 +781,20 @@ export function App({ host }: { host: Host }) {
                   onChange={switchWorktree}
                 />
               ) : null}
-              {showWorktreeBack ? (
+              {canDeleteWorktree ? (
                 <IconButton
-                  testId="worktree-back-button"
-                  label={t('worktree.back')}
+                  testId="worktree-delete-button"
+                  label={t('worktree.delete.confirm')}
                   disabled={isBusy}
                   onClick={() => {
-                    setWorktree(undefined);
-                    setRepoView(undefined);
-                    clearPicks();
+                    if (repo) deleteWorktree(repo);
                   }}
                 >
+                  <RiDeleteBinLine />
+                </IconButton>
+              ) : null}
+              {showWorktreeBack ? (
+                <IconButton testId="worktree-back-button" label={t('worktree.back')} disabled={isBusy} onClick={leaveWorktree}>
                   <RiArrowLeftLine />
                 </IconButton>
               ) : null}

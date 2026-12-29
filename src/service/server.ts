@@ -40,6 +40,7 @@ import {
   syncRequest,
   undoRequest,
   webRequest,
+  worktreeDeleteRequest,
   type ErrorAnswer,
 } from '../contract.ts';
 import { startAutoFetch, stopAutoFetch } from './auto-fetch.ts';
@@ -61,7 +62,7 @@ import { startOperation } from './operations.ts';
 import { previewReset, resetTo, startPick } from './reset.ts';
 import { startSession } from './session.ts';
 import { changeStash, readStashDiff, readStashes, readStashFiles } from './stash.ts';
-import { initRepository, readState, requireRoot } from './state.ts';
+import { deleteWorktree, initRepository, readState, requireRoot } from './state.ts';
 import { addRemote, readWebUrl, startSync } from './sync.ts';
 import { undoDiscard } from './undo.ts';
 
@@ -106,6 +107,7 @@ const routes = new Map<string, (body: unknown) => Promise<unknown>>([
   ['/cleanup/preview', (body) => inRepo(cleanupPreviewRequest.parse(body), previewCleanup)],
   ['/cleanup/undo', (body) => change(cleanupUndoRequest.parse(body), undoCleanup)],
   ['/ignore', (body) => change(ignoreRequest.parse(body), ignorePath)],
+  ['/worktree/delete', (body) => change(worktreeDeleteRequest.parse(body), deleteWorktree)],
   ['/branch', (body) => change(branchRequest.parse(body), changeBranch)],
   ['/branch/preview', (body) => inRepo(integratePreviewRequest.parse(body), previewIntegrate)],
   ['/conflict', (body) => inRepo(conflictRequest.parse(body), readConflict)],

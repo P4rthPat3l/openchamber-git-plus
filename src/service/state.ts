@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import type { ConflictedEntry, FileEntry, InitRequest, ReposState, RepoState, StateAnswer } from '../contract.ts';
+import type { ConflictedEntry, FileEntry, InitRequest, ReposState, RepoState, StateAnswer, WorktreeDeleteRequest } from '../contract.ts';
 import { autoFetchPause } from './auto-fetch.ts';
 import { readLastEdit } from './cleanup.ts';
 import { countMarkers } from './conflicts.ts';
@@ -327,7 +327,7 @@ export async function describeConflicted(root: string, entry: Omit<ConflictedEnt
   return { ...entry, ...known };
 }
 
-type WorktreeEntry = { path: string; branch: string | null; isMain: boolean; isPrunable: boolean };
+type WorktreeEntry = { path: string; branch: string | null; isMain: boolean; isPrunable: boolean; isLocked: boolean };
 
 /** Reads `git worktree list --porcelain`, including folders that no longer exist. */
 export function parseWorktrees(output: string): WorktreeEntry[] {
@@ -350,6 +350,7 @@ export function parseWorktrees(output: string): WorktreeEntry[] {
       branch: fields.get('branch')?.replace('refs/heads/', '') ?? null,
       isMain,
       isPrunable: fields.has('prunable'),
+      isLocked: fields.has('locked'),
     });
   }
   return worktrees;
@@ -368,6 +369,20 @@ async function readWorktrees(root: string): Promise<RepoState['worktrees']> {
     if (exists) worktrees.push({ path, branch, isMain });
   }
   return worktrees;
+}
+
+/** Removes one linked worktree and its folder. Its branch stays, and uncommitted files are lost. */
+export async function deleteWorktree(root: string, { path }: WorktreeDeleteRequest): Promise<void> {
+  const output = (await git(root, ['worktree', 'list', '--porcelain'])).toString('utf8');
+  const worktrees = parseWorktrees(output);
+  const target = resolve(path);
+  const entry = worktrees.find((worktree) => resolve(worktree.path) === target);
+  if (!entry) throw new ServiceError('STALE', `${path} is not a worktree of this repository`);
+  if (entry.isMain) throw new ServiceError('BAD_REQUEST', 'the main worktree cannot be deleted');
+  if (entry.isLocked) throw new ServiceError('UNSUPPORTED', `${entry.path} is locked. Unlock it first`);
+  // On Windows a process cannot delete the folder it runs in, so use another worktree when removing this one.
+  const cwd = resolve(root) === target ? (worktrees.find((worktree) => worktree.path !== target && !worktree.isPrunable)?.path ?? root) : root;
+  await git(cwd, ['worktree', 'remove', '--force', entry.path]);
 }
 
 async function readRefs(root: string, branch: string | null) {

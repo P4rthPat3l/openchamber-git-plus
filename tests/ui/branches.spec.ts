@@ -100,6 +100,9 @@ test('branch actions open in a popup that leaves the list in place', async ({ pa
   await open(page, repo);
 
   await openMenu(page);
+  expect(await page.locator('.branch-list').evaluate((element) => element.scrollHeight)).toBe(
+    await page.locator('.branch-list').evaluate((element) => element.clientHeight),
+  );
   const row = await item(page, 'main').boundingBox();
   await more(page, 'side');
   await expect(page.getByTestId('branch-actions')).toBeVisible();
@@ -109,6 +112,45 @@ test('branch actions open in a popup that leaves the list in place', async ({ pa
   await expect(page.getByTestId('branch-actions')).toHaveCount(0);
   await expect(page.getByTestId('branch-menu')).toBeVisible();
   await expect(page.getByTestId('branch-menu-more-button-side')).toBeFocused();
+});
+
+test('branch actions open on the last branch of a scrollable list', async ({ page }) => {
+  const repo = simple();
+  for (let index = 0; index < 40; index += 1) git(repo, 'branch', `topic-${String(index).padStart(2, '0')}`);
+  await open(page, repo);
+
+  await openMenu(page);
+  await page.locator('.branch-list').evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await more(page, 'topic-39');
+
+  await expect(page.getByTestId('branch-actions')).toBeVisible();
+  await expect(page.getByTestId('branch-menu-delete-button-topic-39')).toBeVisible();
+});
+
+test('branch actions follow their row while the branch list scrolls, and close when it leaves view', async ({ page }) => {
+  const repo = simple();
+  for (let index = 0; index < 40; index += 1) git(repo, 'branch', `topic-${String(index).padStart(2, '0')}`);
+  await open(page, repo);
+
+  await openMenu(page);
+  await more(page, 'topic-00');
+  const list = page.locator('.branch-list');
+  await list.evaluate((element) => {
+    element.scrollTop = 10;
+  });
+
+  const popup = page.getByTestId('branch-actions');
+  await expect(popup).toBeVisible();
+  const origin = await page.getByTestId('branch-menu-more-button-topic-00').boundingBox();
+  const placed = await popup.boundingBox();
+  expect(placed!.y).toBeCloseTo(origin!.y, 0);
+
+  await list.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect(popup).toHaveCount(0);
 });
 
 test('branch actions keep a long branch name whole and offer it on hover', async ({ page }) => {

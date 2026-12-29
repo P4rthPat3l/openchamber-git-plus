@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, utimesSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, utimesSync } from 'node:fs';
 import { join } from 'node:path';
 import { git, removeTemporaryFolders, repository, startService, temporaryFolder, write, type Service } from './harness.ts';
 
@@ -191,6 +191,38 @@ describe('repository facts', () => {
     rmSync(join(tree, '.git'));
 
     expect((await service.repoState(repo)).worktrees).toEqual([{ path: repo, branch: 'main', isMain: true }]);
+  });
+
+  test('deletes a linked worktree with uncommitted changes and keeps its branch', async () => {
+    const repo = repository({ 'a.txt': 'one\n' });
+    const tree = join(temporaryFolder(), 'side');
+    git(repo, 'worktree', 'add', '-q', '-b', 'side', tree);
+    write(tree, 'a.txt', 'changed\n');
+    write(tree, 'new.txt', 'new\n');
+
+    expect(await service.post<{ ok: boolean }>('/worktree/delete', { repo: tree, path: tree })).toEqual({ status: 200, body: { ok: true } });
+
+    expect(existsSync(tree)).toBe(false);
+    expect(git(repo, 'branch', '--list', 'side').trim()).toBe('side');
+    expect(readFileSync(join(repo, 'a.txt'), 'utf8')).toBe('one\n');
+    expect(git(repo, 'worktree', 'list')).not.toContain(tree);
+  });
+
+  test('refuses to delete the main, an unknown or a locked worktree', async () => {
+    const repo = repository({ 'a.txt': 'one\n' });
+    const tree = join(temporaryFolder(), 'side');
+    git(repo, 'worktree', 'add', '-q', '-b', 'side', tree);
+
+    expect(await service.post('/worktree/delete', { repo, path: repo })).toMatchObject({ status: 400, body: { error: { code: 'BAD_REQUEST' } } });
+    const other = temporaryFolder();
+    write(other, 'keep.txt', 'keep\n');
+    expect(await service.post('/worktree/delete', { repo, path: other })).toMatchObject({ status: 400, body: { error: { code: 'STALE' } } });
+    expect(existsSync(join(other, 'keep.txt'))).toBe(true);
+
+    git(repo, 'worktree', 'lock', tree);
+    expect(await service.post('/worktree/delete', { repo, path: tree })).toMatchObject({ status: 400, body: { error: { code: 'UNSUPPORTED' } } });
+    expect(existsSync(tree)).toBe(true);
+    expect(existsSync(repo)).toBe(true);
   });
 
   test('a branch tracking a local branch has no upstream', async () => {

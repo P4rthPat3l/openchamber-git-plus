@@ -5682,6 +5682,7 @@ var diffRequest = object({
   ignoreWhitespace: boolean2().optional()
 });
 var initRequest = object({ folder, confirmed: boolean2().optional() });
+var worktreeDeleteRequest = object({ repo: folder, path: folder });
 var pathsRequest = object({ repo: folder, paths: array(repoPath).min(1) });
 var lineCount = number2().int().min(0);
 var blockRequest = object({
@@ -8676,7 +8677,8 @@ function parseWorktrees(output) {
       path: resolve2(path),
       branch: fields.get("branch")?.replace("refs/heads/", "") ?? null,
       isMain,
-      isPrunable: fields.has("prunable")
+      isPrunable: fields.has("prunable"),
+      isLocked: fields.has("locked")
     });
   }
   return worktrees;
@@ -8692,6 +8694,20 @@ async function readWorktrees(root) {
       worktrees.push({ path, branch, isMain });
   }
   return worktrees;
+}
+async function deleteWorktree(root, { path }) {
+  const output = (await git(root, ["worktree", "list", "--porcelain"])).toString("utf8");
+  const worktrees = parseWorktrees(output);
+  const target = resolve2(path);
+  const entry = worktrees.find((worktree) => resolve2(worktree.path) === target);
+  if (!entry)
+    throw new ServiceError("STALE", `${path} is not a worktree of this repository`);
+  if (entry.isMain)
+    throw new ServiceError("BAD_REQUEST", "the main worktree cannot be deleted");
+  if (entry.isLocked)
+    throw new ServiceError("UNSUPPORTED", `${entry.path} is locked. Unlock it first`);
+  const cwd = resolve2(root) === target ? worktrees.find((worktree) => worktree.path !== target && !worktree.isPrunable)?.path ?? root : root;
+  await git(cwd, ["worktree", "remove", "--force", entry.path]);
 }
 async function readRefs(root, branch) {
   const current = branch === null ? null : `refs/heads/${branch}`;
@@ -10005,6 +10021,7 @@ var routes = new Map([
   ["/cleanup/preview", (body) => inRepo(cleanupPreviewRequest.parse(body), previewCleanup)],
   ["/cleanup/undo", (body) => change(cleanupUndoRequest.parse(body), undoCleanup)],
   ["/ignore", (body) => change(ignoreRequest.parse(body), ignorePath)],
+  ["/worktree/delete", (body) => change(worktreeDeleteRequest.parse(body), deleteWorktree)],
   ["/branch", (body) => change(branchRequest.parse(body), changeBranch)],
   ["/branch/preview", (body) => inRepo(integratePreviewRequest.parse(body), previewIntegrate)],
   ["/conflict", (body) => inRepo(conflictRequest.parse(body), readConflict)],

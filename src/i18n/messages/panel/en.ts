@@ -155,6 +155,13 @@ const en = {
   'worktree.main': 'Main',
   'worktree.back': 'Back to chat folder',
   'worktree.open': 'Open worktree {name}',
+  'worktree.delete.title': 'Delete worktree {name}?',
+  'worktree.delete.body': 'This removes the worktree folder {path} from disk. Branches are not deleted.',
+  'worktree.delete.changes': '{files} with uncommitted changes will be lost.',
+  'worktree.delete.clean': 'It has no uncommitted changes.',
+  'worktree.delete.confirm': 'Delete worktree',
+  'worktree.delete.action': 'delete the worktree',
+  'worktree.delete.done': 'Deleted worktree {name}',
 
   'details.gitSaid': 'What Git said',
   'details.more': '{count} more',

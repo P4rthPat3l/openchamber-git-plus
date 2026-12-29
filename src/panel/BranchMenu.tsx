@@ -1,6 +1,7 @@
 import { RiAddLine, RiCheckLine, RiMoreLine } from '@remixicon/react';
 import { moveListSelection, navigationKey } from '@openchamber/sdk/ui';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Branch, BranchesAnswer } from '../contract.ts';
 import type { Repo } from './changes/rows.ts';
 import type { Conflicts } from './conflicts/commands.ts';
@@ -32,6 +33,26 @@ type BranchAction = {
   onPick: () => void;
 };
 
+/** Puts the popup beside the button, inside the frame. */
+function placePopup(popup: HTMLElement, origin: HTMLElement) {
+  const box = origin.getBoundingClientRect();
+  const width = popup.offsetWidth;
+  const height = popup.offsetHeight;
+  let left = box.right + 4;
+  let top = box.top;
+  if (left + width > window.innerWidth - 4) {
+    const beside = box.left - width - 4;
+    if (beside >= 4) {
+      left = beside;
+    } else {
+      left = Math.max(4, Math.min(box.left, window.innerWidth - width - 4));
+      top = box.bottom + 4;
+    }
+  }
+  popup.style.left = `${left}px`;
+  popup.style.top = `${Math.max(4, Math.min(top, window.innerHeight - height - 4))}px`;
+}
+
 /** The other actions of one branch, in a popup beside the branch menu. */
 function BranchActions({ origin, items, onClose }: { origin: HTMLElement; items: BranchAction[]; onClose: () => void }) {
   const popup = useRef<HTMLDivElement>(null);
@@ -39,22 +60,7 @@ function BranchActions({ origin, items, onClose }: { origin: HTMLElement; items:
   useLayoutEffect(() => {
     const element = popup.current;
     if (!element) return;
-    const box = origin.getBoundingClientRect();
-    const width = element.offsetWidth;
-    const height = element.offsetHeight;
-    let left = box.right + 4;
-    let top = box.top;
-    if (left + width > window.innerWidth - 4) {
-      const beside = box.left - width - 4;
-      if (beside >= 4) {
-        left = beside;
-      } else {
-        left = Math.max(4, Math.min(box.left, window.innerWidth - width - 4));
-        top = box.bottom + 4;
-      }
-    }
-    element.style.left = `${left}px`;
-    element.style.top = `${Math.max(4, Math.min(top, window.innerHeight - height - 4))}px`;
+    placePopup(element, origin);
     element.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({ preventScroll: true });
   }, [origin]);
 
@@ -64,19 +70,26 @@ function BranchActions({ origin, items, onClose }: { origin: HTMLElement; items:
       if (popup.current?.contains(event.target) || origin.contains(event.target)) return;
       onClose();
     };
+    const follow = () => {
+      const element = popup.current;
+      if (!element) return;
+      const box = origin.getBoundingClientRect();
+      const list = origin.closest('.branch-list')?.getBoundingClientRect();
+      if (list && (box.bottom <= list.top || box.top >= list.bottom)) {
+        onClose();
+        return;
+      }
+      placePopup(element, origin);
+    };
     document.addEventListener('pointerdown', closeOutside, true);
-    window.addEventListener('scroll', closeOutside, true);
-    window.addEventListener('resize', onClose);
-    window.addEventListener('blur', onClose);
+    window.addEventListener('scroll', follow, true);
     return () => {
       document.removeEventListener('pointerdown', closeOutside, true);
-      window.removeEventListener('scroll', closeOutside, true);
-      window.removeEventListener('resize', onClose);
-      window.removeEventListener('blur', onClose);
+      window.removeEventListener('scroll', follow, true);
     };
   }, [origin, onClose]);
 
-  return (
+  return createPortal(
     <div
       className="oc-sdk oc-sdk-popup branch-actions"
       role="menu"
@@ -120,7 +133,8 @@ function BranchActions({ origin, items, onClose }: { origin: HTMLElement; items:
           <span className="oc-sdk-option-label">{item.label}</span>
         </button>
       ))}
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -156,6 +170,7 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
   useEffect(() => {
     const closeOutside = (event: Event) => {
       if (event.target instanceof Node && menu.current?.contains(event.target)) return;
+      if (event.target instanceof Element && event.target.closest('.branch-actions')) return;
       onClose();
     };
     document.addEventListener('pointerdown', closeOutside, true);

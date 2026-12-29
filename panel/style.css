@@ -702,9 +702,11 @@ button.oc-sdk-btn.icon-button[aria-pressed='true'] {
   color: color-mix(in srgb, var(--oc-fg) 80%, transparent);
 }
 
-/* Beside the button, clear of the actions that open below it. */
+/* Beside the button, clear of the actions that open below it. Its bottom sits on the button so the hidden
+   tooltip does not add scrollable overflow below the last branch row. */
 .branch-row .icon-button::after {
-  top: 0;
+  top: auto;
+  bottom: 0;
   right: calc(100% + 4px);
 }
 
@@ -2296,34 +2298,34 @@ button.line-pick:focus-visible {
   overflow-wrap: anywhere;
 }
 
-#root :is(.context-menu, .branch-actions) {
+:is(#root .context-menu, .branch-actions) {
   z-index: 50;
   /* A low dock is not as tall as the longest menu. */
   max-height: calc(100vh - 8px);
   overflow-y: auto;
 }
 
-#root .branch-actions {
+body .branch-actions {
   width: max-content;
   max-width: calc(100vw - 8px);
 }
 
 /* Long branch names stay whole: the popup widens up to the viewport, then the label wraps. */
-#root .branch-actions .oc-sdk-option-label {
+.branch-actions .oc-sdk-option-label {
   overflow: visible;
   overflow-wrap: anywhere;
   white-space: normal;
 }
 
-#root :is(.context-menu, .branch-actions) .oc-sdk-option[data-destructive='true'] {
+:is(#root .context-menu, .branch-actions) .oc-sdk-option[data-destructive='true'] {
   color: var(--oc-error-text);
 }
 
-#root :is(.context-menu, .branch-actions) .oc-sdk-option:is(:hover, :focus-visible):not(:disabled) {
+:is(#root .context-menu, .branch-actions) .oc-sdk-option:is(:hover, :focus-visible):not(:disabled) {
   background-color: var(--oc-hover);
 }
 
-#root :is(.context-menu, .branch-actions) .oc-sdk-option[data-destructive='true']:is(:hover, :focus-visible):not(:disabled) {
+:is(#root .context-menu, .branch-actions) .oc-sdk-option[data-destructive='true']:is(:hover, :focus-visible):not(:disabled) {
   background-color: color-mix(in srgb, var(--oc-error) 12%, transparent);
 }
 

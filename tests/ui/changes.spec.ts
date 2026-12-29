@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { git, repository, temporaryFolder, write } from '../service/harness.ts';
 import type { Page } from '@playwright/test';
@@ -458,9 +458,104 @@ test('a worktree of a repository in a folder holding several can be opened and l
 
   await expect(page.getByTestId('branch-name')).toHaveText('side');
   await expect(page.getByTestId('worktree-back-button')).toBeVisible();
+  await expect(page.getByTestId('worktree-delete-button')).toBeVisible();
   await page.getByTestId('worktree-back-button').click();
   await expect(page.getByTestId('changes-repo-toggle-unstaged-web')).toBeVisible();
   await expect(page.getByTestId('worktree-back-button')).toHaveCount(0);
+});
+
+test('deletes a worktree opened from a folder holding several repositories', async ({ page }) => {
+  const folder = folderOfRepositories();
+  const web = join(folder, 'web');
+  const tree = join(temporaryFolder(), 'web-side');
+  git(web, 'worktree', 'add', '-q', '-b', 'side', tree);
+  write(tree, 'side.txt', 'side\n');
+  await open(page, folder);
+
+  await page.getByTestId('changes-repo-toggle-unstaged-web').hover();
+  await page.getByTestId('changes-repo-menu-button-unstaged-web').click();
+  await page.getByRole('menuitem', { name: /Open worktree web-side/ }).click();
+  await expect(page.getByTestId('branch-name')).toHaveText('side');
+
+  await page.getByTestId('worktree-delete-button').click();
+  const dialog = page.getByTestId('worktree-delete-dialog');
+  await expect(dialog).toContainText(tree);
+  await expect(dialog).toContainText('1 file with uncommitted changes will be lost.');
+  await expect(page.getByTestId('dialog-files')).toContainText('side.txt');
+  await page.getByTestId('worktree-delete-dialog-confirm').getByRole('button').click();
+
+  await expect(page.getByTestId('changes-repo-toggle-unstaged-web')).toBeVisible();
+  await expect(page.getByTestId('worktree-back-button')).toHaveCount(0);
+  expect(existsSync(tree)).toBe(false);
+  expect(git(web, 'branch', '--list', 'side').trim()).toBe('side');
+  await expect.poll(() => page.evaluate(() => window.harness.toasts)).toContain('Deleted worktree web-side');
+
+  await page.getByTestId('changes-repo-toggle-unstaged-web').hover();
+  await page.getByTestId('changes-repo-menu-button-unstaged-web').click();
+  await expect(page.getByRole('menuitem', { name: /Open worktree web-side/ })).toHaveCount(0);
+});
+
+test('deletes a non-main worktree after naming its folder and uncommitted files', async ({ page }) => {
+  const repo = changedRepository();
+  const tree = join(temporaryFolder(), 'side-tree');
+  git(repo, 'worktree', 'add', '-qb', 'side', tree);
+  write(tree, 'side.txt', 'side\n');
+  write(tree, 'untracked.txt', 'untracked\n');
+  await open(page, repo);
+  await expect(page.getByTestId('worktree-delete-button')).toHaveCount(0);
+
+  await page.getByTestId('worktree-select').getByRole('button').click();
+  await page.getByRole('option', { name: /side-tree/ }).click();
+  await expect(page.getByTestId('branch-name')).toHaveText('side');
+  await page.getByTestId('worktree-delete-button').click();
+
+  const dialog = page.getByTestId('worktree-delete-dialog');
+  await expect(dialog).toContainText(tree);
+  await expect(dialog).toContainText('2 files with uncommitted changes will be lost.');
+  await expect(page.getByTestId('dialog-files')).toContainText('side.txt');
+  await expect(page.getByTestId('dialog-files')).toContainText('untracked.txt');
+  await page.getByTestId('worktree-delete-dialog-cancel').getByRole('button').click();
+  await expect(dialog).toHaveCount(0);
+  expect(existsSync(tree)).toBe(true);
+
+  await page.getByTestId('worktree-delete-button').click();
+  await page.getByTestId('worktree-delete-dialog-confirm').getByRole('button').click();
+
+  await expect(page.getByTestId('branch-name')).toHaveText('main');
+  expect(existsSync(tree)).toBe(false);
+  expect(git(repo, 'branch', '--list', 'side').trim()).toBe('side');
+  await expect.poll(() => page.evaluate(() => window.harness.toasts)).toContain('Deleted worktree side-tree');
+});
+
+test('a clean worktree is deleted after a confirmation with no changes listed', async ({ page }) => {
+  const repo = repository({ 'a.txt': 'a\n' });
+  const tree = join(temporaryFolder(), 'side-tree');
+  git(repo, 'worktree', 'add', '-q', '-b', 'side', tree);
+  await open(page, repo);
+
+  await page.getByTestId('worktree-select').getByRole('button').click();
+  await page.getByRole('option', { name: /side-tree/ }).click();
+  await page.getByTestId('worktree-delete-button').click();
+
+  const dialog = page.getByTestId('worktree-delete-dialog');
+  await expect(dialog).toContainText('It has no uncommitted changes.');
+  await expect(page.getByTestId('dialog-files')).toHaveCount(0);
+  await page.getByTestId('worktree-delete-dialog-cancel').getByRole('button').click();
+  await expect(dialog).toHaveCount(0);
+});
+
+test('the worktree holding the open chat cannot be deleted here', async ({ page }) => {
+  const repo = repository({ 'a.txt': 'a\n' });
+  const tree = join(temporaryFolder(), 'side-tree');
+  git(repo, 'worktree', 'add', '-q', '-b', 'side', tree);
+  await open(page, tree);
+
+  await expect(page.getByTestId('branch-name')).toHaveText('side');
+  await expect(page.getByTestId('worktree-delete-button')).toHaveCount(0);
+  await page.getByTestId('worktree-select').getByRole('button').click();
+  await page.getByRole('option', { name: new RegExp(basename(repo)) }).click();
+  await expect(page.getByTestId('branch-name')).toHaveText('main');
+  await expect(page.getByTestId('worktree-delete-button')).toHaveCount(0);
 });
 
 test('initializes a folder that has no repository', async ({ page }) => {

@@ -26,6 +26,7 @@ export const diffRequest = z.object({
   ignoreWhitespace: z.boolean().optional(),
 });
 export const initRequest = z.object({ folder, confirmed: z.boolean().optional() });
+export const worktreeDeleteRequest = z.object({ repo: folder, path: folder });
 
 /** Stage, unstage and discard. A renamed file sends both of its paths. */
 export const pathsRequest = z.object({ repo: folder, paths: z.array(repoPath).min(1) });
@@ -329,6 +330,7 @@ export type SessionRequest = z.infer<typeof sessionRequest>;
 export type IntegratePreviewRequest = z.infer<typeof integratePreviewRequest>;
 export type IntegrateRequest = z.infer<typeof integrateRequest>;
 export type InitRequest = z.infer<typeof initRequest>;
+export type WorktreeDeleteRequest = z.infer<typeof worktreeDeleteRequest>;
 export type Group = DiffRequest['group'];
 
 export type ErrorCode =

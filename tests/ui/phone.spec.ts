@@ -294,6 +294,10 @@ test('the worktree selector opens a titled phone sheet', async ({ page }) => {
 
   await expect(dialog).toHaveCount(0);
   await expect(page.getByTestId('branch-name')).toHaveText('side');
+  const remove = page.getByTestId('worktree-delete-button');
+  await expect(remove).toBeVisible();
+  expect((await sizeOf(remove)).height).toBeCloseTo(36, 0);
+  await expectFits(page, 360);
 });
 
 test('History and Compare selects open as a phone sheet and survive the keyboard', async ({ page }) => {

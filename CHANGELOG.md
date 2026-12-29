@@ -4,6 +4,7 @@
 
 - Worktrees have a labelled selector that marks the main worktree, names duplicates clearly, translates its detached label, keeps the open view when switching, and keeps commit drafts per repository root. A chosen worktree ends when the chat folder changes.
 - The worktree selector is disabled while an action runs. A worktree that fails to load offers a way back to the chat folder, broken worktrees are left out, and a folder holding several repositories offers each repository's other worktrees.
+- A non-main worktree can be deleted from the Worktree selector after a confirmation that names its folder and any uncommitted files. Branches stay, and the main worktree and the worktree holding the open chat are not offered for deletion.
 - A remote branch whose local copy is checked out in another worktree says where it is.
 - Linked worktrees share one write lock, job state, and background fetch cooldown and pause.
 
