@@ -257,10 +257,10 @@ test('the header of a file fits a 320 px frame, with and without blame', async (
   };
 
   await expect(page.getByTestId('diff-change-count')).toBeVisible();
-  await fits(['diff-back-button', 'diff-change-count', 'diff-wrap-button', 'diff-whitespace-button', 'diff-blame-button', 'diff-discard-button', 'diff-stage-button']);
+  await fits(['diff-back-button', 'diff-change-count', 'diff-wrap-button', 'diff-whitespace-button', 'diff-blame-button', 'diff-zoom-out-button', 'diff-zoom-reset-button', 'diff-zoom-in-button', 'diff-discard-button', 'diff-stage-button']);
   await blameButton(page).click();
   await expect(view(page)).toBeVisible();
-  await fits(['diff-back-button', 'diff-wrap-button', 'diff-blame-button']);
+  await fits(['diff-back-button', 'diff-wrap-button', 'diff-blame-button', 'diff-zoom-out-button', 'diff-zoom-reset-button', 'diff-zoom-in-button']);
 });
 
 test('the Blame button stays where it is while Blame is on', async ({ page }) => {

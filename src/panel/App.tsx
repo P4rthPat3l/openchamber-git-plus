@@ -32,6 +32,7 @@ import { ContextMenu, type MenuAt } from './ContextMenu.tsx';
 import { Dialog } from './Dialog.tsx';
 import { fileList } from './details.tsx';
 import { DiffPane, type DiffMode } from './diff/DiffPane.tsx';
+import { DEFAULT_DIFF_ZOOM, toDiffZoom } from './diff/zoom.ts';
 import { commitItems } from './history/commands.ts';
 import { EditCommits, hasEdits, type CommitEdit } from './history/EditCommits.tsx';
 import { CommitPane } from './history/CommitPane.tsx';
@@ -61,8 +62,8 @@ const WIDE = '(min-width: 600px)';
 // A commit's files need this height to stand under the history. In a lower frame they take the place of the diff.
 const TALL = '(min-height: 500px)';
 
-type Layout = { mode: DiffMode; isWrapped: boolean; isSpaceHidden: boolean; /** The chosen base of each branch, by `baseKey`. */ bases: Record<string, string>; splitShare: number; isTree: boolean | null; sort: Sort; grouping: Grouping; listWidth: number | null; stagedHeight: number | null; commitHeight: number | null; detailsHeight: number | null };
-const DEFAULT_LAYOUT: Layout = { mode: 'unified', isWrapped: false, isSpaceHidden: false, bases: {}, splitShare: 0.5, isTree: null, sort: 'path', grouping: 'staging', listWidth: null, stagedHeight: null, commitHeight: null, detailsHeight: null };
+type Layout = { mode: DiffMode; isWrapped: boolean; isSpaceHidden: boolean; diffZoom: number; /** The chosen base of each branch, by `baseKey`. */ bases: Record<string, string>; splitShare: number; isTree: boolean | null; sort: Sort; grouping: Grouping; listWidth: number | null; stagedHeight: number | null; commitHeight: number | null; detailsHeight: number | null };
+const DEFAULT_LAYOUT: Layout = { mode: 'unified', isWrapped: false, isSpaceHidden: false, diffZoom: DEFAULT_DIFF_ZOOM, bases: {}, splitShare: 0.5, isTree: null, sort: 'path', grouping: 'staging', listWidth: null, stagedHeight: null, commitHeight: null, detailsHeight: null };
 
 // Branch names have no colon.
 const baseKey = ({ state }: Repo) => `${state.root}:${state.head.branch ?? ''}`;
@@ -74,6 +75,7 @@ function toLayout(stored: unknown): Layout {
     mode: 'mode' in stored && stored.mode === 'split' ? 'split' : 'unified',
     isWrapped: 'isWrapped' in stored && stored.isWrapped === true,
     isSpaceHidden: 'isSpaceHidden' in stored && stored.isSpaceHidden === true,
+    diffZoom: 'diffZoom' in stored ? toDiffZoom(stored.diffZoom) : DEFAULT_DIFF_ZOOM,
     bases:
       'bases' in stored && typeof stored.bases === 'object' && stored.bases !== null
         ? Object.fromEntries(Object.entries(stored.bases).flatMap(([root, base]) => (typeof base === 'string' ? [[root, base]] : [])))
@@ -578,6 +580,8 @@ export function App({ host }: { host: Host }) {
     onWrap: (isWrapped: boolean) => changeLayout({ isWrapped }),
     isSpaceHidden: layout.isSpaceHidden,
     onHideSpace: (isSpaceHidden: boolean) => changeLayout({ isSpaceHidden }),
+    diffZoom: layout.diffZoom,
+    onDiffZoom: (diffZoom: number) => changeLayout({ diffZoom }),
     divider: { share: layout.splitShare, onChange: (splitShare: number) => changeLayout({ splitShare }) },
     onOpenCommit: (root: string, oid: string, file: ChangedFile) => void openCommit(root, oid, file),
   };

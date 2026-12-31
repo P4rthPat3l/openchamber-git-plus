@@ -40,17 +40,18 @@ export function useBlame(host: Host, request: BlameRequest | undefined, version:
 }
 
 /** The whole file, with who wrote each run of lines beside its first one. */
-export function BlameView({ blame, rows, tokens, isWrapped, top, jump, onOpen }: {
+export function BlameView({ blame, rows, tokens, isWrapped, zoom, top, jump, onOpen }: {
   blame: Extract<BlameAnswer, { kind: 'text' }>;
   rows: DiffRow[];
   tokens: Tokens;
   isWrapped: boolean;
+  zoom: number;
   /** The line at the top, which the view opens at and keeps up to date for the diff. */
   top: ChangeNav['top'];
   jump?: Jump;
   onOpen: (commit: BlameCommit & { oid: string }) => void;
 }) {
-  const { scroller, virtualizer } = useRows(rows.length);
+  const { scroller, virtualizer } = useRows(rows.length, [], zoom);
   useLayoutEffect(() => {
     if (top.current?.side === 'new') virtualizer.scrollToIndex(top.current.no - 1, { align: 'start' });
   }, []);
@@ -66,7 +67,7 @@ export function BlameView({ blame, rows, tokens, isWrapped, top, jump, onOpen }:
 
   return (
     <div className={isWrapped ? 'code unified blame wrapped' : 'code unified blame'} data-testid="diff-view-blame" ref={scroller}>
-      <div className="code-space" style={{ height: virtualizer.getTotalSize(), minWidth: isWrapped ? undefined : `calc(${width}px + 6rem + var(--blame-width))` }}>
+      <div className="code-space" style={{ height: virtualizer.getTotalSize(), minWidth: isWrapped ? undefined : `calc(${width}px + ${6 * zoom}rem + var(--blame-width))` }}>
         {virtualizer.getVirtualItems().map((item) => {
           const row = rows[item.index];
           const commit = commitAt(item.index);

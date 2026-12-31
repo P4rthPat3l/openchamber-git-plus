@@ -14,7 +14,7 @@ import {
   RiTextWrap,
   RiUserSearchLine,
 } from '@remixicon/react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import type { BlockRequest, ChangedFile, DiffAnswer, DiffRow, FileEntry, Group } from '../../contract.ts';
 import type { Actions } from '../actions.ts';
 import { DiffCount, PathLabel, StatusLetter } from '../changes/labels.tsx';
@@ -31,10 +31,13 @@ import { rowKey, useFind } from './Find.tsx';
 import { highlightRows } from './highlight.ts';
 import { Images } from './Images.tsx';
 import { blockRange, splitLines, unifiedLines } from './layout.ts';
+import { DEFAULT_DIFF_ZOOM, stepDiffZoom } from './zoom.ts';
 
 export type DiffMode = 'unified' | 'split';
 // Narrower than this, each side holds too few characters to read.
 const MIN_SPLIT_WIDTH = 480;
+// One mouse wheel notch is 100 pixels; a trackpad pinch adds up to it in small moves.
+const WHEEL_ZOOM_STEP = 50;
 const NO_ROWS: DiffRow[] = [];
 /** The chosen lines of one block, in the version of the diff they were chosen in. `anchor` is where a range starts. */
 type Chosen = { version: string; block: number; keys: ReadonlySet<string>; anchor: string };
@@ -93,6 +96,9 @@ type Props = {
   /** Lines that differ only in whitespace read as unchanged. */
   isSpaceHidden: boolean;
   onHideSpace: (isSpaceHidden: boolean) => void;
+  /** How large the diff body stands, as a multiple of the app's code size. */
+  diffZoom: number;
+  onDiffZoom: (diffZoom: number) => void;
   divider: Divider;
   /** Opens a commit in History, with the diff of one of its files. */
   onOpenCommit: (root: string, oid: string, file: ChangedFile) => void;
@@ -139,7 +145,7 @@ const BACK_LABELS: Record<Shown['group'], PanelKey> = {
   branch: 'diff.back.compare',
 };
 
-function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onWrap, isSpaceHidden, onHideSpace, divider, onOpenCommit, onBack, ...props }: Props & { shown: Shown }) {
+function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onWrap, isSpaceHidden, onHideSpace, diffZoom, onDiffZoom, divider, onOpenCommit, onBack, ...props }: Props & { shown: Shown }) {
   const { ref, hasRoom } = useHasSplitRoom();
   const { root, repoName, group, stash, commit, compare, file, isPartlyStaged } = shown;
   const isEditable = group === 'staged' || group === 'unstaged';
@@ -203,6 +209,32 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
   );
   const blameTokens = useMemo(() => highlightRows(file.path, blame.rows ?? []), [file.path, blame.rows]);
   const showsBlameButton = isBlamable && (isBlame || answer?.kind === 'text' || answer?.kind === 'large');
+  const showsCode = isBlame
+    ? !blame.failure && blame.answer?.kind === 'text' && (blame.rows?.length ?? 0) > 0
+    : !failure && answer?.kind === 'text' && !answer.isWhitespaceOnly && answer.rows.length > 0;
+  const zoomLabel = `${Math.round(diffZoom * 100)}%`;
+  const zoomOut = stepDiffZoom(diffZoom, -1);
+  const zoomIn = stepDiffZoom(diffZoom, 1);
+  // Ctrl or Cmd plus the wheel is caught here, so the app keeps its own size around the diff.
+  useEffect(() => {
+    const pane = ref.current;
+    if (!pane || !showsCode) return;
+    let distance = 0;
+    const wheel = (event: WheelEvent) => {
+      if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      if (event.deltaY === 0) return;
+      const delta = event.deltaY * (event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? 400 : 1);
+      if (Math.sign(delta) !== Math.sign(distance)) distance = 0;
+      distance += delta;
+      if (Math.abs(distance) < WHEEL_ZOOM_STEP) return;
+      distance = 0;
+      const next = stepDiffZoom(diffZoom, delta < 0 ? 1 : -1);
+      if (next !== diffZoom) onDiffZoom(next);
+    };
+    pane.addEventListener('wheel', wheel, { passive: false });
+    return () => pane.removeEventListener('wheel', wheel);
+  }, [showsCode, diffZoom, onDiffZoom, ref]);
   // The lines the view shows, in the order Find steps through them.
   const diffRows = useMemo(
     () =>
@@ -400,11 +432,12 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
     if (!blame.rows?.length) return <Empty testId="blame-empty" icon={<RiFileLine />} title={t('blame.empty')} />;
     return (
       <BlameView
-        key={String(isWrapped)}
+        key={`${isWrapped}:${diffZoom}`}
         blame={result}
         rows={blame.rows}
         tokens={blameTokens}
         isWrapped={isWrapped}
+        zoom={diffZoom}
         top={top}
         jump={find.jump}
         onOpen={({ oid, path, previousPath }) =>
@@ -486,10 +519,10 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
         ) : null}
         {/* The heights measured for wrapped lines do not hold for other lines, so switching starts a new view. */}
         {mode === 'unified' ? (
-          <UnifiedView key={`${isWrapped}:${loaded?.isSpaceHidden}`} isWrapped={isWrapped} lines={unified} tokens={tokens} nav={nav} blocks={blocks} jump={find.jump} />
+          <UnifiedView key={`${isWrapped}:${loaded?.isSpaceHidden}:${diffZoom}`} isWrapped={isWrapped} zoom={diffZoom} lines={unified} tokens={tokens} nav={nav} blocks={blocks} jump={find.jump} />
         ) : (
           <SideBySide
-            key={String(loaded?.isSpaceHidden)}
+            key={`${String(loaded?.isSpaceHidden)}:${diffZoom}`}
             lines={split}
             tokens={tokens}
             left={titles.left}
@@ -498,6 +531,7 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
             nav={nav}
             blocks={blocks}
             jump={find.jump}
+            zoom={diffZoom}
           />
         )}
       </>
@@ -551,9 +585,10 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
   const target = [{ root, files: [file] }];
   // With no line left it stays, so that hiding can be turned off.
   const showsSpaceButton = answer?.kind === 'text' && (answer.rows.length > 0 || isSpaceHidden);
+  const zoomStyle: CSSProperties & { '--diff-zoom': string } = { '--diff-zoom': String(diffZoom) };
 
   return (
-    <div className="pane" data-testid="diff-pane" ref={ref} onKeyDown={onKeyDown}>
+    <div className="pane" data-testid="diff-pane" ref={ref} onKeyDown={onKeyDown} style={zoomStyle}>
       <div className="pane-header">
         {onBack ? (
           <IconButton testId="diff-back-button" label={t(BACK_LABELS[group])} onClick={onBack}>
@@ -600,6 +635,26 @@ function FileDiff({ host, shown, viewId, isBusy, actions, onMode, isWrapped, onW
               <IconButton testId="diff-blame-button" label={t('diff.blame')} isPressed={isBlame} onClick={() => setBlameOn(!isBlame)}>
                 <RiUserSearchLine />
               </IconButton>
+            ) : null}
+            {showsCode ? (
+              <span className="zoom-controls" role="group" aria-label={t('diff.zoom')}>
+                <IconButton testId="diff-zoom-out-button" label={t('diff.zoomOut')} disabled={zoomOut === diffZoom} onClick={() => onDiffZoom(zoomOut)}>
+                  <RiSubtractLine />
+                </IconButton>
+                <button
+                  type="button"
+                  className="zoom-value"
+                  data-testid="diff-zoom-reset-button"
+                  title={t('diff.zoomReset', { percent: zoomLabel })}
+                  aria-label={t('diff.zoomReset', { percent: zoomLabel })}
+                  onClick={() => onDiffZoom(DEFAULT_DIFF_ZOOM)}
+                >
+                  {zoomLabel}
+                </button>
+                <IconButton testId="diff-zoom-in-button" label={t('diff.zoomIn')} disabled={zoomIn === diffZoom} onClick={() => onDiffZoom(zoomIn)}>
+                  <RiAddLine />
+                </IconButton>
+              </span>
             ) : null}
           </span>
           {isMovable ? (

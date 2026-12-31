@@ -17,12 +17,12 @@ const MAX_HIGHLIGHTED_LENGTH = 2000;
 const MIN_COMMON = 0.4;
 
 /** `kept` rows stay drawn when out of view, so that what is typed in one keeps its focus and undo. */
-export function useRows(count: number, kept: number[] = []) {
+export function useRows(count: number, kept: number[] = [], zoom = 1) {
   const scroller = useRef<HTMLDivElement>(null);
   const virtualizer = useVirtualizer({
     count,
     getScrollElement: () => scroller.current,
-    estimateSize: () => 24,
+    estimateSize: () => 24 * zoom,
     overscan: 20,
     rangeExtractor: (range) => [...new Set([...defaultRangeExtractor(range), ...kept])].sort((x, y) => x - y),
   });
@@ -201,7 +201,7 @@ export function tokensOf(row: DiffRow, tokens: Tokens): Token[] {
   return tokens.get(row) ?? [{ text: row.text, scope: undefined }];
 }
 
-type ViewProps = { tokens: Tokens; nav: ChangeNav; blocks?: BlockControls; jump?: Jump };
+type ViewProps = { tokens: Tokens; nav: ChangeNav; blocks?: BlockControls; jump?: Jump; zoom: number };
 
 // Only the lines with the most characters are measured. Wide characters rarely make another one the longest.
 const MEASURED = 100;
@@ -228,13 +228,13 @@ export function useTextWidth(view: RefObject<HTMLElement | null>, texts: string[
   return width;
 }
 
-export function UnifiedView({ lines, tokens, nav, blocks, jump, isWrapped }: ViewProps & { lines: UnifiedLine[]; isWrapped: boolean }) {
+export function UnifiedView({ lines, tokens, nav, blocks, jump, isWrapped, zoom }: ViewProps & { lines: UnifiedLine[]; isWrapped: boolean }) {
   const { hovered, hover } = useHoveredBlock();
   const blockAt = (index: number) => {
     const line = lines[index];
     return line?.kind === 'row' && line.row.type !== 'same' ? line.row.block : undefined;
   };
-  const { scroller, virtualizer, view } = useRows(lines.length);
+  const { scroller, virtualizer, view } = useRows(lines.length, [], zoom);
   const items = virtualizer.getVirtualItems();
   const changeNav = useChangeNav(view, changeStarts(lines.map((line) => line.kind === 'row' && line.row.type !== 'same')), nav, (index) => {
     const line = lines[index];
@@ -252,7 +252,7 @@ export function UnifiedView({ lines, tokens, nav, blocks, jump, isWrapped }: Vie
   return (
     <div className={isWrapped ? 'code unified wrapped' : 'code unified'} data-testid="diff-view-unified" ref={scroller}>
       {changeNav}
-      <div className="code-space" style={{ height: virtualizer.getTotalSize(), minWidth: isWrapped ? undefined : `calc(${width}px + 6rem)` }}>
+      <div className="code-space" style={{ height: virtualizer.getTotalSize(), minWidth: isWrapped ? undefined : `calc(${width}px + ${6 * zoom}rem)` }}>
         {items.map((item) => {
           const line = lines[item.index];
           if (!line) return null;
@@ -326,12 +326,12 @@ export type ColumnTitle = { name: string; note?: string };
 
 /** The two versions row by row, with a gap where one has nothing. Its rows can differ in height, so long lines can wrap. */
 export function WrappedSplitView(props: SplitProps) {
-  const { lines, tokens, left, right, blocks } = props;
+  const { lines, tokens, left, right, blocks, zoom } = props;
   const blockAt = (index: number) => {
     const row = lines[index]?.old ?? lines[index]?.new;
     return row && row.type !== 'same' ? row.block : undefined;
   };
-  const { scroller, virtualizer, view } = useRows(lines.length);
+  const { scroller, virtualizer, view } = useRows(lines.length, [], zoom);
   const items = virtualizer.getVirtualItems();
   const changeNav = useChangeNav(view, changeStarts(lines.map((line) => line.old !== line.new)), props.nav, (index) => lines[index]);
   const { jump } = props;

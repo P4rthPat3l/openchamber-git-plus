@@ -2,6 +2,7 @@
 
 ## 1.3.0
 
+- Diff text and Blame zoom with Ctrl or Cmd plus the wheel over the diff, or with minus, percentage and plus buttons in the diff header. Only the diff body scales, and the level is kept.
 - The branch menu shows incoming and outgoing commit counts for each local branch against its remote upstream, and Update in its actions still pulls the branch without switching.
 - Worktrees have a labelled selector that marks the main worktree, names duplicates clearly, translates its detached label, keeps the open view when switching, and keeps commit drafts per repository root. A chosen worktree ends when the chat folder changes.
 - The worktree selector is disabled while an action runs. A worktree that fails to load offers a way back to the chat folder, broken worktrees are left out, and a folder holding several repositories offers each repository's other worktrees.

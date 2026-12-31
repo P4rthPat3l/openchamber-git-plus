@@ -34,7 +34,7 @@ Select a file to see its diff. In the side by side view, `«` stages a block and
 | Area | What you can do |
 | --- | --- |
 | Changes | Stage, unstage or discard files, blocks and single lines, and undo a discard of a block or lines |
-| Diffs | Unified or side by side, with syntax colours, and line wrapping. Blame shows who last changed each line. Side by side has a map of the changes on the scrollbar. Whitespace changes can be hidden, and Ctrl or Cmd plus F finds text. A changed picture shows its old and new version |
+| Diffs | Unified or side by side, with syntax colours, line wrapping and zoom. Blame shows who last changed each line. Side by side has a map of the changes on the scrollbar. Whitespace changes can be hidden, and Ctrl or Cmd plus F finds text. A changed picture shows its old and new version |
 | Commit | Fold the form while idle, amend the last commit or skip hooks with checkboxes, commit and push, or generate a message with your Small Model. Commit on a new branch generates a message when the box is empty, commits the staged files there, pushes the branch, returns to the base branch and opens the pull request link the push prints when there is one |
 | Sync | Fetch, on request or every 10 minutes, pull, push, publish, and force push after seeing which commits it replaces |
 | Branches | Search, create, rename, delete, switch, merge and rebase. Each local branch shows how many commits it is behind and ahead of its upstream, and Update in its `⋯` menu pulls it without switching. The Compare tab shows everything your branch changes against another one |

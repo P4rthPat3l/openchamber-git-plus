@@ -1206,6 +1206,8 @@ button.oc-sdk-btn.icon-button[aria-pressed='true'] {
 }
 
 .pane {
+  /* The diff's own size, from the host text size and its zoom level. */
+  --diff-font: calc(var(--text-micro) * var(--diff-zoom, 1));
   /* Its layers stay below the menus of what is around it. */
   isolation: isolate;
   container-type: inline-size;
@@ -1250,7 +1252,9 @@ button.oc-sdk-btn.icon-button[aria-pressed='true'] {
 
   .pane-tools.diff-tools {
     flex: 1 1 100%;
+    flex-wrap: wrap;
     justify-content: flex-end;
+    row-gap: calc(4rem / 14);
   }
 
   .diff-tools > .counts {
@@ -1311,6 +1315,30 @@ button.oc-sdk-btn.icon-button[aria-pressed='true'] {
   gap: calc(2rem / 14);
 }
 
+.zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: calc(2rem / 14);
+}
+
+.zoom-value {
+  min-width: calc(34rem / 14);
+  height: calc(24rem / 14);
+  padding: 0 calc(4rem / 14);
+  border-radius: 4px;
+  color: var(--oc-muted);
+  font-size: var(--text-micro);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.zoom-value:hover {
+  background-color: var(--oc-hover);
+  color: var(--oc-fg);
+}
+
 /* A line sets the three groups apart: where, how, and what to do with it. */
 .pane-views:not(:empty),
 .pane-tools > .pane-stage {
@@ -1361,7 +1389,7 @@ button.oc-sdk-btn.icon-button[aria-pressed='true'] {
   min-height: 0;
   overflow: auto;
   font-family: var(--oc-mono);
-  font-size: var(--text-micro);
+  font-size: var(--diff-font);
   /* A diff shows the characters that are there, not a joined sign for two of them. */
   font-variant-ligatures: none;
   line-height: 2;
@@ -1378,7 +1406,7 @@ button.oc-sdk-btn.icon-button[aria-pressed='true'] {
 
 .hidden-lines {
   /* Starts where the code does, 7 characters in. A monospace character is 0.6 of its size. */
-  padding-left: calc(7 * 0.6 * var(--text-micro));
+  padding-left: 4.2em;
   color: color-mix(in srgb, var(--oc-fg) 65%, var(--oc-bg));
   font-family: var(--oc-font);
 }
@@ -1536,7 +1564,7 @@ mark {
 }
 
 .split-with-actions {
-  --arrow: calc(22rem / 14);
+  --arrow: calc(22rem / 14 * var(--diff-zoom, 1));
 }
 
 .split-row,
@@ -1561,9 +1589,9 @@ mark {
 }
 
 .split-action button.oc-sdk-btn.icon-button {
-  width: calc(20rem / 14);
-  height: calc(20rem / 14);
-  margin-top: calc(2rem / 14);
+  width: calc(20rem / 14 * var(--diff-zoom, 1));
+  height: calc(20rem / 14 * var(--diff-zoom, 1));
+  margin-top: calc(2rem / 14 * var(--diff-zoom, 1));
   border-radius: 4px;
   background: transparent;
 }
@@ -1667,7 +1695,7 @@ mark {
   position: absolute;
   inset: 0 var(--strip) 0 0;
   font-family: var(--oc-mono);
-  font-size: var(--text-micro);
+  font-size: var(--diff-font);
   pointer-events: none;
 }
 
@@ -1720,7 +1748,7 @@ mark {
   width: var(--strip);
   pointer-events: none;
   /* Its height is given in lines of code. */
-  font-size: var(--text-micro);
+  font-size: var(--diff-font);
   line-height: 2;
 }
 
@@ -1745,10 +1773,10 @@ mark {
   padding-right: var(--strip);
   font-family: var(--oc-mono);
   align-items: center;
-  height: calc(28rem / 14);
+  height: calc(28rem / 14 * var(--diff-zoom, 1));
   flex: none;
   border-bottom: 1px solid var(--edge-muted);
-  font-size: var(--text-micro);
+  font-size: var(--diff-font);
 }
 
 .split-title {
@@ -1792,7 +1820,7 @@ mark {
   flex: none;
   padding-right: var(--strip);
   font-family: var(--oc-mono);
-  font-size: var(--text-micro);
+  font-size: var(--diff-font);
 }
 
 .side-scroll {
@@ -1916,10 +1944,17 @@ button.line-pick:focus-visible {
 }
 
 .block-actions button.oc-sdk-btn.icon-button {
-  width: calc(22rem / 14);
-  height: calc(22rem / 14);
+  width: calc(22rem / 14 * var(--diff-zoom, 1));
+  height: calc(22rem / 14 * var(--diff-zoom, 1));
   background: transparent;
   color: var(--oc-muted);
+}
+
+@media (pointer: fine) {
+  .code .icon-button svg {
+    width: calc(16rem / 14 * var(--diff-zoom, 1));
+    height: calc(16rem / 14 * var(--diff-zoom, 1));
+  }
 }
 
 :is(.block-actions, .split-action) [data-tone='stage'] > button.oc-sdk-btn.icon-button {
@@ -3783,7 +3818,7 @@ pre.dialog-list {
 /* Blame: who wrote each run of lines stands before its number. */
 
 .blame {
-  --blame-width: clamp(calc(116rem / 14), 32cqw, calc(200rem / 14));
+  --blame-width: clamp(calc(116rem / 14 * var(--diff-zoom, 1)), calc(32cqw * var(--diff-zoom, 1)), calc(200rem / 14 * var(--diff-zoom, 1)));
 }
 
 .blame-gutter {
@@ -4046,6 +4081,11 @@ button.blame-run:hover {
 
   #root :is(input, select).oc-sdk-input {
     height: 40px;
+  }
+
+  .zoom-value {
+    min-width: 40px;
+    height: 36px;
   }
 
   #root :is(.oc-sdk-trigger, .oc-sdk-tab, .oc-sdk-popup-search .oc-sdk-input) {
