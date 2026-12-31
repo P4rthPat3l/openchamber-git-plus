@@ -3,6 +3,7 @@ import { moveListSelection, navigationKey } from '@openchamber/sdk/ui';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { Branch, BranchesAnswer } from '../contract.ts';
+import { SyncCounts } from './changes/labels.tsx';
 import type { Repo } from './changes/rows.ts';
 import type { Conflicts } from './conflicts/commands.ts';
 import { blockedBy, type Commands } from './commands.ts';
@@ -294,7 +295,10 @@ export function BranchMenu({ host, repo, isBusy, commands, conflicts, origin, on
           >
             <span className="branch-check">{isCurrent ? <RiCheckLine /> : null}</span>
             <span className="branch-label">
-              <span className="path-name">{full}</span>
+              <span className="branch-title">
+                <span className="path-name">{full}</span>
+                {branch.remote ? null : <SyncCounts upstream={branch.upstream} testId={`branch-menu-sync-${full}`} />}
+              </span>
               {elsewhere ? <span className="branch-note muted">{t('branches.in', { worktree: elsewhere })}</span> : null}
             </span>
           </button>

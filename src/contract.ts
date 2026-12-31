@@ -412,6 +412,9 @@ type UpdateResult = {
 /** `time` is in seconds since 1970. */
 export type CommitLine = { oid: string; subject: string; author: string; time: number };
 
+/** A remote-tracking branch and how far the local branch is from it, as of the last fetch. */
+type Upstream = { remote: string; branch: string; ahead: number; behind: number };
+
 export type Branch = {
   name: string;
   oid: string;
@@ -419,7 +422,7 @@ export type Branch = {
   /** Set for a branch of a remote, whose `name` leaves the remote out. */
   remote?: string;
   /** A local branch's upstream on a remote. Omitted for no upstream or a local upstream. */
-  upstream?: { remote: string; branch: string };
+  upstream?: Upstream;
   /** The folder of the worktree that has it checked out. */
   worktree?: string;
 };
@@ -640,7 +643,7 @@ export type RepoState = {
   folder: string;
   head: { branch: string | null; oid: string | null };
   defaultBranch: string | null;
-  upstream: { remote: string; branch: string; ahead: number; behind: number } | null;
+  upstream: Upstream | null;
   remotes: string[];
   worktrees: { path: string; branch: string | null; isMain: boolean }[];
   staged: FileEntry[];

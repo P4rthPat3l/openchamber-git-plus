@@ -78,6 +78,59 @@ test('lists local and remote branches, and switches to a remote one with trackin
   expect((await service.repoState(repo)).upstream).toMatchObject({ remote: 'team/origin', branch: 'side' });
 });
 
+test('lists how far each local branch is from its upstream', async () => {
+  const repo = repository({ 'a.txt': 'base\n' });
+  setAuthor(repo);
+  const remote = temporaryFolder();
+  git(remote, 'init', '-q', '--bare');
+  git(repo, 'remote', 'add', 'origin', remote);
+  git(repo, 'push', '-q', '-u', 'origin', 'main');
+
+  git(repo, 'switch', '-qc', 'ahead');
+  git(repo, 'push', '-q', '-u', 'origin', 'ahead');
+  write(repo, 'ahead.txt', 'ahead\n');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', 'ahead');
+  git(repo, 'switch', '-q', 'main');
+
+  git(repo, 'switch', '-qc', 'behind');
+  git(repo, 'push', '-q', '-u', 'origin', 'behind');
+  git(repo, 'switch', '-q', 'main');
+
+  git(repo, 'switch', '-qc', 'diverged');
+  git(repo, 'push', '-q', '-u', 'origin', 'diverged');
+  write(repo, 'local.txt', 'local\n');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', 'local');
+  git(repo, 'switch', '-q', 'main');
+
+  const other = temporaryFolder();
+  git(other, 'clone', '-q', '-b', 'behind', remote, '.');
+  setAuthor(other);
+  write(other, 'behind.txt', 'behind\n');
+  git(other, 'add', '-A');
+  git(other, 'commit', '-qm', 'behind remote');
+  git(other, 'push', '-q', 'origin', 'behind');
+  git(other, 'switch', '-qc', 'diverged', 'origin/diverged');
+  write(other, 'remote.txt', 'remote\n');
+  git(other, 'add', '-A');
+  git(other, 'commit', '-qm', 'diverged remote');
+  git(other, 'push', '-q', 'origin', 'diverged');
+  git(repo, 'fetch', '-q', 'origin');
+
+  git(repo, 'branch', 'local-track', 'main');
+  git(repo, 'config', 'branch.local-track.remote', '.');
+  git(repo, 'config', 'branch.local-track.merge', 'refs/heads/main');
+
+  const { body } = await service.post<BranchesAnswer>('/branches', { repo });
+  const local = (name: string) => body.local.find((branch) => branch.name === name);
+  expect(local('main')?.upstream).toEqual({ remote: 'origin', branch: 'main', ahead: 0, behind: 0 });
+  expect(local('ahead')?.upstream).toEqual({ remote: 'origin', branch: 'ahead', ahead: 1, behind: 0 });
+  expect(local('behind')?.upstream).toEqual({ remote: 'origin', branch: 'behind', ahead: 0, behind: 1 });
+  expect(local('diverged')?.upstream).toEqual({ remote: 'origin', branch: 'diverged', ahead: 1, behind: 1 });
+  expect(local('local-track')?.upstream).toBeUndefined();
+});
+
 test('a switch that would overwrite work names the files, and stash and switch keeps them', async () => {
   const repo = twoBranches();
   write(repo, 'a.txt', 'edited\n');

@@ -9,7 +9,7 @@ export async function readBranches(root: string): Promise<BranchesAnswer> {
   const [heads, remotes, names] = await Promise.all([
     git(root, [
       'for-each-ref', '--sort=-committerdate',
-      '--format=%(refname:lstrip=2)%00%(objectname)%00%(committerdate:unix)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)%00%(worktreepath)', 'refs/heads',
+      '--format=%(refname:lstrip=2)%00%(objectname)%00%(committerdate:unix)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)%00%(upstream:track)%00%(worktreepath)', 'refs/heads',
     ]),
     // `origin/HEAD` only points at another branch.
     git(root, [
@@ -23,10 +23,16 @@ export async function readBranches(root: string): Promise<BranchesAnswer> {
   const known = lines(names).sort((a, b) => b.length - a.length);
   return {
     local: lines(heads).map((line): Branch => {
-      const [name = '', oid = '', time = '', remote = '', remoteRef = '', trackingRef = '', worktree] = line.split('\0');
+      const [name = '', oid = '', time = '', remote = '', remoteRef = '', trackingRef = '', track = '', worktree] =
+        line.split('\0');
       const upstream =
         remote && remote !== '.' && remoteRef.startsWith('refs/heads/') && trackingRef.startsWith('refs/remotes/')
-          ? { remote, branch: remoteRef.slice('refs/heads/'.length) }
+          ? {
+              remote,
+              branch: remoteRef.slice('refs/heads/'.length),
+              ahead: Number(/ahead (\d+)/.exec(track)?.[1] ?? 0),
+              behind: Number(/behind (\d+)/.exec(track)?.[1] ?? 0),
+            }
           : undefined;
       return { name, oid, time: Number(time), ...(upstream ? { upstream } : {}), worktree: worktree || undefined };
     }),

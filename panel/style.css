@@ -2494,6 +2494,18 @@ body .branch-actions {
   min-width: 0;
 }
 
+.branch-title {
+  display: flex;
+  align-items: baseline;
+  gap: calc(6rem / 14);
+  min-width: 0;
+}
+
+.branch-title > .path-name {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
 .branch-note {
   padding: calc(4rem / 14) calc(8rem / 14);
   font-size: var(--text-micro);

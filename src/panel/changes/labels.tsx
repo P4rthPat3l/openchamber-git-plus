@@ -1,4 +1,4 @@
-import type { FileEntry, RepoState } from '../../contract.ts';
+import type { Branch, FileEntry, RepoState } from '../../contract.ts';
 import { t } from '../i18n.ts';
 import type { ListFile } from './rows.ts';
 
@@ -60,7 +60,7 @@ export function DiffCount({ additions, deletions }: Pick<FileEntry, 'additions' 
 }
 
 /** Commits to pull and to push. Nothing shows for a branch level with its upstream. */
-export function SyncCounts({ upstream, testId }: Pick<RepoState, 'upstream'> & { testId?: string }) {
+export function SyncCounts({ upstream, testId }: { upstream: RepoState['upstream'] | Branch['upstream']; testId?: string }) {
   if (!upstream || (!upstream.ahead && !upstream.behind)) return null;
   const ref = `${upstream.remote}/${upstream.branch}`;
   const parts = [

@@ -9362,7 +9362,7 @@ async function readBranches(root) {
     git(root, [
       "for-each-ref",
       "--sort=-committerdate",
-      "--format=%(refname:lstrip=2)%00%(objectname)%00%(committerdate:unix)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)%00%(worktreepath)",
+      "--format=%(refname:lstrip=2)%00%(objectname)%00%(committerdate:unix)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)%00%(upstream:track)%00%(worktreepath)",
       "refs/heads"
     ]),
     git(root, [
@@ -9378,8 +9378,13 @@ async function readBranches(root) {
   const known = lines(names).sort((a, b) => b.length - a.length);
   return {
     local: lines(heads).map((line) => {
-      const [name = "", oid = "", time = "", remote = "", remoteRef = "", trackingRef = "", worktree] = line.split("\x00");
-      const upstream = remote && remote !== "." && remoteRef.startsWith("refs/heads/") && trackingRef.startsWith("refs/remotes/") ? { remote, branch: remoteRef.slice("refs/heads/".length) } : undefined;
+      const [name = "", oid = "", time = "", remote = "", remoteRef = "", trackingRef = "", track = "", worktree] = line.split("\x00");
+      const upstream = remote && remote !== "." && remoteRef.startsWith("refs/heads/") && trackingRef.startsWith("refs/remotes/") ? {
+        remote,
+        branch: remoteRef.slice("refs/heads/".length),
+        ahead: Number(/ahead (\d+)/.exec(track)?.[1] ?? 0),
+        behind: Number(/behind (\d+)/.exec(track)?.[1] ?? 0)
+      } : undefined;
       return { name, oid, time: Number(time), ...upstream ? { upstream } : {}, worktree: worktree || undefined };
     }),
     remote: lines(remotes).flatMap((line) => {

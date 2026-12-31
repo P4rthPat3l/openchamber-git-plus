@@ -564,6 +564,12 @@ for (const [width, height] of [[320, 700], [626, 160]] as const) {
     await openMenu(page);
     for (const id of ['branch-menu', 'branch-menu-search']) await inside(id);
     await expect(item(page, 'main')).toBeVisible();
+    const sync = page.getByTestId('branch-menu-sync-feature/a-long-branch-name-that-has-to-shorten-somewhere');
+    await sync.scrollIntoViewIfNeeded();
+    await expect(sync).toBeInViewport({ ratio: 1 });
+    const [menuBox, syncBox] = [await page.getByTestId('branch-menu').boundingBox(), await sync.boundingBox()];
+    expect(syncBox!.x).toBeGreaterThanOrEqual(menuBox!.x);
+    expect(syncBox!.x + syncBox!.width).toBeLessThanOrEqual(menuBox!.x + menuBox!.width);
     await page.keyboard.press('Escape');
 
     // A low frame has the views in the header menu, and a taller one has their tabs.
@@ -617,6 +623,27 @@ function withFeature() {
   };
   return { ...base, other, pushFeature };
 }
+
+test('shows incoming and outgoing counts for local branches', async ({ page }) => {
+  const { repo, pushFeature } = withFeature();
+  pushFeature('f.txt', 'feature\n');
+  git(repo, 'switch', '-q', 'feature');
+  commitFile(repo, 'local.txt', 'local\n');
+  git(repo, 'switch', '-q', 'main');
+  git(repo, 'fetch', '-q', 'origin');
+  git(repo, 'branch', 'side');
+  await open(page, repo);
+
+  await openMenu(page);
+  const feature = page.getByTestId('branch-menu-sync-feature');
+  await expect(feature).toContainText('↓1');
+  await expect(feature).toContainText('↑1');
+  await expect(feature).toHaveAttribute('aria-label', '1 commit behind origin/feature, 1 commit ahead of origin/feature');
+  await expect(feature).toHaveAttribute('title', '1 commit behind origin/feature, 1 commit ahead of origin/feature');
+  await expect(page.getByTestId('branch-menu-sync-main')).toHaveCount(0);
+  await expect(page.getByTestId('branch-menu-sync-side')).toHaveCount(0);
+  await expect(page.getByTestId('branch-menu-sync-origin/feature')).toHaveCount(0);
+});
 
 test('updates another branch from its actions without switching', async ({ page }) => {
   const { repo, pushFeature } = withFeature();
