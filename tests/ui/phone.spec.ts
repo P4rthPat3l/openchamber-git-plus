@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { git, repository, setAuthor, temporaryFolder, write } from '../service/harness.ts';
 import { commitFile, expect, open, test } from './fixtures.ts';
@@ -171,6 +172,121 @@ test('phone sizes fit, with touch-sized rows, controls and text fields', async (
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('branch-menu')).toHaveCount(0);
   }
+});
+
+test('a phone file row shows the whole name above its folder, in Changes and Compare', async ({ page }) => {
+  const path = 'src/components/notification/notification-destination.tsx';
+  const repo = repository({ [path]: 'one\n' });
+  setAuthor(repo);
+  git(repo, 'switch', '-qc', 'feature/notifications');
+  commitFile(repo, path, 'two\n', 'notification change');
+  write(repo, path, 'three\n');
+  await page.setViewportSize({ width: 360, height: 740 });
+  await open(page, repo);
+
+  const row = page.getByTestId(`changes-file-row-unstaged-${path}`);
+  await expect(row).toBeVisible();
+  const layoutOf = (locator: Locator) =>
+    locator.evaluate((element) => {
+      const name = element.querySelector<HTMLElement>('.path-name');
+      const folder = element.querySelector<HTMLElement>('.path-folder');
+      const counts = element.querySelector<HTMLElement>('.row-count, .counts');
+      if (!name || !folder || !counts) throw new Error('the file row is missing its name, folder or counts');
+      const rect = (node: HTMLElement) => {
+        const box = node.getBoundingClientRect();
+        return { left: box.left, top: box.top, bottom: box.bottom, width: box.width };
+      };
+      return {
+        height: element.getBoundingClientRect().height,
+        name: { ...rect(name), text: name.textContent, scrollWidth: name.scrollWidth, clientWidth: name.clientWidth },
+        folder: { ...rect(folder), text: folder.textContent },
+        counts: rect(counts),
+      };
+    });
+  const changes = await layoutOf(row);
+  expect(changes.height).toBeCloseTo(44, 0);
+  expect(changes.name.text).toBe('notification-destination.tsx');
+  expect(changes.name.scrollWidth).toBeLessThanOrEqual(changes.name.clientWidth + 1);
+  expect(changes.folder.left).toBeCloseTo(changes.name.left, 0);
+  expect(changes.folder.top).toBeGreaterThanOrEqual(changes.name.bottom - 1);
+  expect(changes.folder.width).toBeGreaterThan(80);
+  expect(changes.counts.top).toBeGreaterThanOrEqual(changes.name.bottom - 1);
+  await expectFits(page, 360);
+
+  await page.getByTestId('view-tab-branch').tap();
+  await expect(page.getByTestId('compare-files')).toBeVisible();
+  const compareRow = page.getByTestId(`compare-file-row-${path}`);
+  await expect(compareRow).toBeVisible();
+  const compare = await layoutOf(compareRow);
+  expect(compare.height).toBeCloseTo(44, 0);
+  expect(compare.name.scrollWidth).toBeLessThanOrEqual(compare.name.clientWidth + 1);
+  expect(compare.folder.left).toBeCloseTo(compare.name.left, 0);
+  expect(compare.folder.top).toBeGreaterThanOrEqual(compare.name.bottom - 1);
+  expect(compare.folder.width).toBeGreaterThan(80);
+  await expectFits(page, 360);
+});
+
+test('a phone repository row shows the whole branch under its name', async ({ page }) => {
+  const folder = temporaryFolder();
+  const makeRepo = (name: string, file: string) => {
+    const dir = join(folder, name);
+    mkdirSync(dir, { recursive: true });
+    git(dir, 'init', '-q');
+    git(dir, 'symbolic-ref', 'HEAD', 'refs/heads/main');
+    write(dir, file, 'one\n');
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-qm', 'base');
+    return dir;
+  };
+  const ui = makeRepo('swittch.app.ui', 'src/app.ts');
+  makeRepo('api-service', 'src/server.ts');
+  git(ui, 'switch', '-qc', 'feature/notifications-redesign');
+  write(ui, 'src/app.ts', 'two\n');
+  await page.setViewportSize({ width: 360, height: 740 });
+  await open(page, folder);
+  await expectFits(page, 360);
+
+  const toggle = page.getByTestId('changes-repo-toggle-unstaged-swittch.app.ui');
+  await expect(toggle).toBeVisible();
+  const layout = await toggle.evaluate((element) => {
+    const row = element.closest<HTMLElement>('.repo-row');
+    const name = row?.querySelector<HTMLElement>('.repo-name');
+    const branchButton = row?.querySelector<HTMLElement>('.repo-branch-button');
+    const branch = row?.querySelector<HTMLElement>('.repo-branch');
+    if (!row || !name || !branchButton || !branch) throw new Error('the repository row is missing its name or branch');
+    const rect = (node: Element) => {
+      const box = node.getBoundingClientRect();
+      return { x: box.x, y: box.y, width: box.width, height: box.height, right: box.right, bottom: box.bottom };
+    };
+    return {
+      row: rect(row),
+      toggle: rect(element),
+      name: { ...rect(name), text: name.textContent, scrollWidth: name.scrollWidth, clientWidth: name.clientWidth },
+      branch: { ...rect(branch), text: branch.textContent, scrollWidth: branch.scrollWidth, clientWidth: branch.clientWidth },
+      branchButton: rect(branchButton),
+      actions: [...row.querySelectorAll<HTMLElement>('.row-actions button')].map(rect),
+    };
+  });
+  expect(layout.name.text).toBe('swittch.app.ui');
+  expect(layout.name.scrollWidth).toBeLessThanOrEqual(layout.name.clientWidth + 1);
+  expect(layout.branch.text).toBe('feature/notifications-redesign');
+  expect(layout.branch.scrollWidth).toBeLessThanOrEqual(layout.branch.clientWidth + 1);
+  expect(layout.row.height).toBeCloseTo(72, 0);
+  expect(layout.toggle.height).toBeGreaterThanOrEqual(36);
+  expect(layout.branchButton.height).toBeGreaterThanOrEqual(36);
+  expect(layout.branchButton.width).toBeGreaterThan(300);
+  expect(layout.branchButton.y).toBeGreaterThanOrEqual(layout.toggle.bottom - 1);
+  expect(layout.actions).toHaveLength(3);
+  for (const action of layout.actions) {
+    expect(action.height).toBeGreaterThanOrEqual(36);
+    expect(action.right).toBeLessThanOrEqual(layout.row.right + 1);
+    const overlapsToggle = action.right > layout.toggle.x && action.x < layout.toggle.right && action.bottom > layout.toggle.y && action.y < layout.toggle.bottom;
+    expect(overlapsToggle).toBe(false);
+  }
+
+  await page.getByTestId('changes-repo-branches-button-unstaged-swittch.app.ui').tap();
+  await expect(page.getByTestId('branch-menu')).toBeVisible();
+  await page.keyboard.press('Escape');
 });
 
 test('selects a line, stages a block and commits with taps on a phone', async ({ page }) => {

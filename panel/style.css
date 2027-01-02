@@ -1250,6 +1250,11 @@ button.oc-sdk-btn.icon-button[aria-pressed='true'] {
     display: none;
   }
 
+  /* The file row above the diff already names the folder, and here it leaves the title no room. */
+  .pane-title .path-folder {
+    display: none;
+  }
+
   .pane-tools.diff-tools {
     flex: 1 1 100%;
     flex-wrap: wrap;
@@ -2440,6 +2445,15 @@ body .branch-actions {
 @container (max-width: calc(160rem / 14)) {
   .sync-label {
     display: none;
+  }
+}
+
+/* On a touch screen Publish is its icon alone while the header is narrow, so the branch keeps its room. */
+@media (pointer: coarse) {
+  @container (max-width: 320px) {
+    .sync-label {
+      display: none;
+    }
   }
 }
 
@@ -4173,6 +4187,145 @@ button.blame-run:hover {
   .branch-pick {
     height: auto;
     min-height: 44px;
+  }
+
+  /* A phone file row puts the name on its own line, above its folder and line counts. The name gets the
+     full width of the row's text, so long names stay whole and the folder no longer squeezes them. */
+  /* A repository's files start at the edge on a phone: the name needs that width, and the repository row
+     above them already groups them. Tree rows keep their depth lines. */
+  .file-row {
+    --indent: 0px;
+  }
+
+  :is(.file-row:not(:has(.conflict-file)) > .row-open, .commit-files .tree-row, .stash-file) {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'status icon name name'
+      'status icon folder counts';
+    align-items: center;
+    align-content: center;
+    gap: 0 6px;
+    line-height: 1.22;
+  }
+
+  :is(.file-row:not(:has(.conflict-file)) > .row-open, .commit-files .tree-row, .stash-file) > .status {
+    grid-area: status;
+  }
+
+  :is(.file-row:not(:has(.conflict-file)) > .row-open, .commit-files .tree-row, .stash-file) > svg {
+    grid-area: icon;
+  }
+
+  /* The path wraps the name and folder; its two parts take their own grid areas. */
+  :is(.file-row:not(:has(.conflict-file)) > .row-open, .commit-files .tree-row, .stash-file) > .path {
+    display: contents;
+  }
+
+  :is(.file-row:not(:has(.conflict-file)) > .row-open, .commit-files .tree-row, .stash-file) .path-name {
+    grid-area: name;
+    min-width: 0;
+    line-height: 1.22;
+  }
+
+  :is(.file-row:not(:has(.conflict-file)) > .row-open, .commit-files .tree-row, .stash-file) .path-folder {
+    grid-area: folder;
+    min-width: 0;
+    margin-left: 0;
+    overflow: hidden;
+    line-height: 1.2;
+  }
+
+  :is(.file-row:not(:has(.conflict-file)) > .row-open, .commit-files .tree-row, .stash-file) > :is(.row-count, .counts) {
+    grid-area: counts;
+    align-self: center;
+    justify-self: end;
+    margin-left: 0;
+    line-height: 1.2;
+  }
+
+  /* A rename keeps the new name above the old folder, an arrow, and the new folder. */
+  :is(.file-row:not(:has(.conflict-file)) > .row-open, .commit-files .tree-row, .stash-file):has(.path-arrow) {
+    grid-template-columns: auto auto minmax(0, 1fr) auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'status icon name name name name'
+      'status icon from arrow to counts';
+  }
+
+  :is(.file-row:not(:has(.conflict-file)) > .row-open, .commit-files .tree-row, .stash-file):has(.path-arrow) > .path > .path-folder:first-child {
+    grid-area: from;
+  }
+
+  :is(.file-row:not(:has(.conflict-file)) > .row-open, .commit-files .tree-row, .stash-file):has(.path-arrow) > .path > .path-arrow {
+    grid-area: arrow;
+  }
+
+  :is(.file-row:not(:has(.conflict-file)) > .row-open, .commit-files .tree-row, .stash-file):has(.path-arrow) > .path > .path-name ~ .path-folder {
+    grid-area: to;
+  }
+
+  /* A conflicted file keeps its name above its folder as well, with what is in conflict below. */
+  .file-row:has(.conflict-file) > .row-open .path {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+
+  .file-row:has(.conflict-file) > .row-open .path-name {
+    min-width: 0;
+    line-height: 1.22;
+  }
+
+  .file-row:has(.conflict-file) > .row-open .path-folder {
+    min-width: 0;
+    margin-left: 0;
+    overflow: hidden;
+    line-height: 1.2;
+  }
+
+  /* A phone repository row puts its branch on a line of its own under the name. The two lines keep
+     36 px touch targets, and the branch is not squeezed between the name and the actions. */
+  .repo-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      'toggle end actions'
+      'branch branch branch';
+    grid-template-rows: 36px 36px;
+    align-items: center;
+    column-gap: 6px;
+    row-gap: 0;
+    min-height: 72px;
+    padding-block: 0;
+  }
+
+  .repo-row > .repo-end:empty {
+    display: none;
+  }
+
+  .repo-row > .repo-toggle {
+    grid-area: toggle;
+    align-self: stretch;
+    align-items: flex-end;
+    padding-bottom: 1px;
+  }
+
+  .repo-row > .repo-branch-button {
+    grid-area: branch;
+    align-self: stretch;
+    align-items: flex-start;
+    padding: 1px 4px 0;
+    margin-inline: 0;
+  }
+
+  .repo-row > .repo-end {
+    grid-area: end;
+    align-self: center;
+  }
+
+  .repo-row > .row-actions {
+    grid-area: actions;
+    align-self: center;
   }
 
   .row-open,
