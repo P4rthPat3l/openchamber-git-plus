@@ -114,7 +114,12 @@ export function syncCommands(host: Host, viewId: string, actions: Actions, isMul
     return state.kind === 'repo' && state.operation !== null;
   };
 
-  const showFailure = (repo: Repo, action: SyncAction, error: NonNullable<Job['error']>, lookAgain?: () => void) => {
+  const runForce = (repo: Repo, push: Extract<PushAction, { action: 'push' }>, result: NonNullable<Job['result']>, lookAgain?: () => void) =>
+    void actions.write(t('sync.action.forcePush'), () =>
+      attempt(repo, { action: 'force', oid: result.oid, remote: push.remote, target: push.target, remoteOid: result.remoteOid }, lookAgain),
+    );
+
+  const showFailure = async (repo: Repo, action: SyncAction, error: NonNullable<Job['error']>, lookAgain?: () => void): Promise<void> => {
     const { root } = repo.state;
     const name = repoName(repo);
     const title = name ? t('sync.couldNotRepo', { action: t(VERBS[action.action]), name }) : t('sync.couldNot', { action: t(VERBS[action.action]) });
@@ -130,7 +135,7 @@ export function syncCommands(host: Host, viewId: string, actions: Actions, isMul
                 ? 'pull'
                 : 'push'
       }`;
-      return actions.ask({
+      actions.ask({
         testId: 'auth-dialog',
         title,
         body: t('sync.authBody'),
@@ -138,26 +143,44 @@ export function syncCommands(host: Host, viewId: string, actions: Actions, isMul
         confirmLabel: t('sync.copyCommand'),
         onConfirm: () => void actions.copy(command),
       });
+      return;
     }
     if (error.code === 'REJECTED' && action.action === 'force') {
-      return actions.ask({
+      actions.ask({
         testId: 'moved-dialog',
         title: t('sync.movedTitle'),
         body: t('sync.movedBody'),
         confirmLabel: t('sync.lookAgain'),
         onConfirm: () => lookAgain?.(),
       });
+      return;
     }
     if (error.code === 'REJECTED' && action.action === 'push') {
-      return actions.ask({
+      const { branch, remote, target } = action;
+      const push = { action: 'push', branch, remote, target } as const;
+      // Read what a force push would replace now, so choosing Force push needs no second confirmation.
+      const preview = await attempt(repo, { action: 'preview', branch, remote, target });
+      if (preview.status === 'failed') return;
+      const replaced = isFinished(preview) ? preview.result : undefined;
+      const rejectedBody = t('sync.rejectedBody', { remote: `${remote}/${target}` });
+      const forceBody = replaced
+        ? replaced.total === 0
+          ? t('sync.forceNone', { remote, target })
+          : t('sync.forceMany', { count: replaced.total, remote, target })
+        : '';
+      actions.ask({
         testId: 'rejected-dialog',
         title: name ? t('sync.rejectedTitleRepo', { name }) : t('sync.rejectedTitle'),
-        body: t('sync.rejectedBody', { remote: `${action.remote}/${action.target}` }),
-        details: output(error.output),
+        body: forceBody ? `${rejectedBody} ${forceBody}` : rejectedBody,
+        details: replaced ? commitList(replaced.commits, replaced.total) : output(error.output),
         confirmLabel: t('sync.pullAndPush'),
         onConfirm: () => pullAndPush(repo, action),
-        other: { label: t('sync.forcePush'), onPick: () => forcePushTo(repo, action) },
+        other: {
+          label: t('sync.forcePush'),
+          onPick: () => (replaced ? runForce(repo, push, replaced, () => forcePushTo(repo, push)) : forcePushTo(repo, push)),
+        },
       });
+      return;
     }
     actions.ask({
       testId: 'sync-error-dialog',
@@ -176,7 +199,7 @@ export function syncCommands(host: Host, viewId: string, actions: Actions, isMul
     const job = await actions.runJob('/sync', action.action, { repo: root, ...action });
     if (job.status === 'failed' && job.error) {
       const isPull = action.action === 'pull' || action.action === 'pull-rebase';
-      if (!(isPull && (await isStopped(root)))) showFailure(repo, action, job.error, lookAgain);
+      if (!(isPull && (await isStopped(root)))) await showFailure(repo, action, job.error, lookAgain);
     }
     return job;
   };
@@ -203,8 +226,9 @@ export function syncCommands(host: Host, viewId: string, actions: Actions, isMul
     const { branch, remote, target } = push;
     void actions.write(t('sync.action.checkRemote'), async () => {
       const job = await attempt(repo, { action: 'preview', branch, remote, target });
-      if (!isFinished(job) || !job.result) return;
-      const { oid, remoteOid, commits, total } = job.result;
+      const result = job.result;
+      if (!isFinished(job) || !result) return;
+      const { commits, total } = result;
       actions.ask({
         testId: 'force-dialog',
         title: isMulti ? t('sync.forcePushTitleRepo', { name: repo.name }) : t('sync.forcePushTitle'),
@@ -212,8 +236,7 @@ export function syncCommands(host: Host, viewId: string, actions: Actions, isMul
         details: commitList(commits, total),
         confirmLabel: t('sync.forcePush'),
         isDestructive: true,
-        onConfirm: () =>
-          void actions.write(t('sync.action.forcePush'), () => attempt(repo, { action: 'force', oid, remote, target, remoteOid }, () => forcePushTo(repo, push))),
+        onConfirm: () => runForce(repo, push, result, () => forcePushTo(repo, push)),
       });
     });
   };

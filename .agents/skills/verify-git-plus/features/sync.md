@@ -14,7 +14,7 @@ The Sync controls in the header fetch incoming commits, pull them, push outgoing
 
 - The header beside the branch name shows Fetch, Publish, or Pull and Push counts.
 - The header `⋯` menu has Fetch all remotes, Pull with rebase, Push to… and other actions.
-- Publish appears on a branch with no upstream. A rejected push opens a dialog offering Pull and push or Force push.
+- Publish appears on a branch with no upstream. A rejected push opens a dialog listing the replaced commits and offering Pull and push or Force push.
 
 ## Driving it with control-git-plus
 
@@ -67,8 +67,8 @@ Preconditions:
   git -C "$R" add ours.txt
   git -C "$R" commit -qm "local ours"
   ```
-  Wait for `sync-push-button` with text `1`, click it, and wait for `rejected-dialog` containing `origin/main has commits that you do not have.`. Choose Force push with `./.agents/skills/verify-git-plus/control-git-plus browser click --testid rejected-dialog-other`. Wait for `force-dialog` containing `This removes 1 commit from origin/main.` and `dialog-commits` containing `change theirs.txt`. Capture proof with `./.agents/skills/verify-git-plus/control-git-plus browser screenshot --path sync/force-dialog.png` and `./.agents/skills/verify-git-plus/control-git-plus browser aria --path sync/force-dialog.aria.txt`. Confirm with `./.agents/skills/verify-git-plus/control-git-plus browser click --testid force-dialog-confirm`, wait for `force-dialog` to be gone, and check `test "$(git -C "$B" rev-parse refs/heads/main)" = "$(git -C "$R" rev-parse HEAD)"`.
-- **Proof and runtime check.** Run `./.agents/skills/verify-git-plus/control-git-plus browser console-errors --fail`. The command prints `[]`. The artifacts `sync/force-dialog.png` and `sync/force-dialog.aria.txt` remain under `test-results/verify/default/`.
+  Wait for `sync-push-button` with text `1` and click it. Wait for `rejected-dialog` containing `origin/main has commits that you do not have.` and `This removes 1 commit from origin/main.`, with `dialog-commits` containing `change theirs.txt`. Capture proof with `./.agents/skills/verify-git-plus/control-git-plus browser screenshot --path sync/rejected-dialog.png` and `./.agents/skills/verify-git-plus/control-git-plus browser aria --path sync/rejected-dialog.aria.txt`. Choose Force push with `./.agents/skills/verify-git-plus/control-git-plus browser click --testid rejected-dialog-other`, wait for `rejected-dialog` to be gone, and check `test "$(git -C "$B" rev-parse refs/heads/main)" = "$(git -C "$R" rev-parse HEAD)"`.
+- **Proof and runtime check.** Run `./.agents/skills/verify-git-plus/control-git-plus browser console-errors --fail`. The command prints `[]`. The artifacts `sync/rejected-dialog.png` and `sync/rejected-dialog.aria.txt` remain under `test-results/verify/default/`.
 
 ## Gotchas
 
@@ -76,7 +76,7 @@ Preconditions:
 - Header Pull and Push buttons appear only when counts are known from the last fetch. Fetch all remotes from the header menu to update incoming counts; normal pushes update the local remote-tracking ref.
 - `header-menu` is a wrapper around the menu trigger button. `browser click --testid header-menu` clicks its single interactive control; use `--role menuitem --name ...` for the menu entries.
 - Publish is offered only on a branch with no upstream. `push-to…` creates or updates the named remote branch without changing the current branch's upstream.
-- The rejected push dialog has two outcomes. Continue with `rejected-dialog-other` for Force push, then read the `force-dialog` replaced-commit list before confirming. Cancelling leaves the remote untouched.
+- The rejected push dialog lists the replaced commits and has two outcomes. Continue with `rejected-dialog-other` to force push with those commits in one confirmation, or `rejected-dialog-confirm` to pull and push. Cancelling leaves the remote untouched.
 - Remote clones need their own `user.name`, `user.email` and `commit.gpgsign` settings; the setup blocks set them.
 - The harness uses local bare remotes, not SSH or HTTPS. Sign-in failure, credential prompts and real network remotes are outside this scripted fixture.
 - Scripted proof uses the stand-in host. The real OpenChamber frame and permission prompts remain a manual check.

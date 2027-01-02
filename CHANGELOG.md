@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+- A rejected push lists the commits a force push would replace in the same dialog, so Force push runs after one confirmation.
+
 ## 1.3.0
 
 - Diff text and Blame zoom with Ctrl or Cmd plus the wheel over the diff, or with minus, percentage and plus buttons in the diff header. Only the diff body scales, and the level is kept.

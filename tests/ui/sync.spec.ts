@@ -140,18 +140,18 @@ test('a rejected push offers to pull and push', async ({ page }) => {
   expect(git(repo, 'branch', '--contains', theirs)).toContain('main');
 });
 
-test('a force push lists what it replaces first', async ({ page }) => {
+test('a rejected push lists what a force push replaces and force pushes on one confirmation', async ({ page }) => {
   const { repo, remote, pushFromOther } = withRemote();
   const theirs = pushFromOther('b.txt', 'b\n');
   commitFile(repo, 'c.txt', 'c\n');
   await open(page, repo);
 
   await page.getByTestId('sync-push-button').click();
-  await press(page, 'rejected-dialog-other');
-  await expect(page.getByTestId('force-dialog')).toContainText('This removes 1 commit from origin/main.');
+  const rejected = page.getByTestId('rejected-dialog');
+  await expect(rejected).toContainText('This removes 1 commit from origin/main.');
   await expect(page.getByTestId('dialog-commits')).toContainText('change b.txt');
   expect(head(remote, 'main')).toBe(theirs);
-  await press(page, 'force-dialog-confirm');
+  await press(page, 'rejected-dialog-other');
 
   await expect.poll(() => head(remote, 'main')).toBe(head(repo));
 });
@@ -162,11 +162,10 @@ test('a force push replaces nothing when the remote moved after the list was rea
   commitFile(repo, 'c.txt', 'c\n');
   await open(page, repo);
   await page.getByTestId('sync-push-button').click();
-  await press(page, 'rejected-dialog-other');
-  await expect(page.getByTestId('force-dialog')).toBeVisible();
+  await expect(page.getByTestId('rejected-dialog')).toContainText('This removes 1 commit from origin/main.');
   const moved = pushFromOther('d.txt', 'd\n');
 
-  await press(page, 'force-dialog-confirm');
+  await press(page, 'rejected-dialog-other');
 
   await expect(page.getByTestId('moved-dialog')).toContainText('Nothing was replaced.');
   expect(head(remote, 'main')).toBe(moved);
@@ -377,12 +376,11 @@ test('a force push sends the commit it was asked about, whatever is checked out 
   const mine = head(repo);
   await open(page, repo);
   await page.getByTestId('sync-push-button').click();
-  await press(page, 'rejected-dialog-other');
-  await expect(page.getByTestId('force-dialog')).toContainText('removes 1 commit');
+  await expect(page.getByTestId('rejected-dialog')).toContainText('removes 1 commit');
 
   git(repo, 'switch', '-qc', 'side');
   commitFile(repo, 'side.txt', 's\n');
-  await press(page, 'force-dialog-confirm');
+  await press(page, 'rejected-dialog-other');
 
   await expect.poll(() => head(remote, 'main')).toBe(mine);
 });
