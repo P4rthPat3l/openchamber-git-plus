@@ -1,0 +1,1164 @@
+#!/usr/bin/env bun
+// Verification driver for Git+ for OpenChamber. See SKILL.md for the workflow.
+import { chromium } from '@playwright/test';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import type { Locator, Page } from '@playwright/test';
+
+const SCRIPT_PATH = resolve(import.meta.path);
+let ROOT = process.cwd();
+
+const BOOLEAN_FLAGS = new Set(['exact', 'hidden', 'attached', 'gone', 'full-page', 'fail', 'help', 'no-dir']);
+const RUN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+type Flags = Map<string, string | true>;
+type Parsed = { positional: string[]; flags: Flags };
+
+type State = {
+  runId: string;
+  port: number;
+  baseUrl: string;
+  repo: string;
+  remote: string;
+  runDir: string;
+  evidenceDir: string;
+  harnessPid: number;
+  browserPid: number;
+  browserPort: number;
+  token: string;
+  harnessStartTicks: string | null;
+  browserStartTicks: string | null;
+  sourceHash: string;
+  serviceHash: string;
+  panelHash: string;
+  sourceHead: string;
+  startedAt: string;
+};
+
+type ServiceStateAnswer = {
+  kind?: string;
+  root?: string;
+  staged?: unknown[];
+  unstaged?: unknown[];
+  conflicted?: unknown[];
+  [key: string]: unknown;
+};
+
+function parseArgs(argv: string[]): Parsed {
+  const positional: string[] = [];
+  const flags: Flags = new Map();
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index] ?? '';
+    if (!arg.startsWith('--')) {
+      positional.push(arg);
+      continue;
+    }
+    const equals = arg.indexOf('=');
+    if (equals > 0) {
+      flags.set(arg.slice(2, equals), arg.slice(equals + 1));
+      continue;
+    }
+    const name = arg.slice(2);
+    if (BOOLEAN_FLAGS.has(name)) {
+      flags.set(name, true);
+      continue;
+    }
+    const value = argv[index + 1];
+    if (value === undefined) throw new Error(`missing value for --${name}`);
+    flags.set(name, value);
+    index += 1;
+  }
+  return { positional, flags };
+}
+
+function flagString(flags: Flags, name: string): string | undefined {
+  const value = flags.get(name);
+  return typeof value === 'string' ? value : undefined;
+}
+
+function requireFlag(flags: Flags, name: string): string {
+  const value = flagString(flags, name);
+  if (value === undefined) throw new Error(`--${name} is required`);
+  return value;
+}
+
+function validateRunId(runId: string): string {
+  if (!RUN_ID_PATTERN.test(runId)) throw new Error(`invalid run id "${runId}": use letters, digits, dots, underscores or hyphens`);
+  return runId;
+}
+
+function validateName(name: string): string {
+  if (!NAME_PATTERN.test(name)) throw new Error(`invalid name "${name}": use letters, digits, dots, underscores or hyphens`);
+  return name;
+}
+
+function findProjectRoot(): string {
+  let current = resolve(process.cwd());
+  for (;;) {
+    const packagePath = join(current, 'package.json');
+    if (existsSync(packagePath)) {
+      try {
+        const pkg = JSON.parse(readFileSync(packagePath, 'utf8')) as { name?: string };
+        if (pkg.name === 'openchamber-git-plus') return current;
+      } catch {
+        // Keep walking up.
+      }
+    }
+    const parent = dirname(current);
+    if (parent === current) throw new Error('run control-git-plus from inside the openchamber-git-plus repository');
+    current = parent;
+  }
+}
+
+function pathsFor(runId: string) {
+  const runDir = join(ROOT, 'scratch/verify-git-plus', runId);
+  return {
+    runDir,
+    statePath: join(runDir, 'state.json'),
+    evidenceDir: join(ROOT, 'test-results/verify', runId),
+  };
+}
+
+function readState(runId: string): State {
+  const path = pathsFor(runId).statePath;
+  if (!existsSync(path)) {
+    throw new Error(`no verification instance for run id "${runId}"; run control-git-plus launch --run-id ${runId}`);
+  }
+  return JSON.parse(readFileSync(path, 'utf8')) as State;
+}
+
+function tryReadState(runId: string): State | null {
+  try {
+    return readState(runId);
+  } catch {
+    return null;
+  }
+}
+
+function hashFiles(files: string[]): string {
+  const hash = createHash('sha256');
+  for (const file of files.sort()) {
+    hash.update(relative(ROOT, file).split('\\').join('/'));
+    hash.update('\0');
+    hash.update(readFileSync(file));
+    hash.update('\0');
+  }
+  return hash.digest('hex');
+}
+
+function walkFiles(dir: string, out: string[]): void {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) walkFiles(full, out);
+    else out.push(full);
+  }
+}
+
+function sourceHash(): string {
+  const files = [
+    join(ROOT, 'package.json'),
+    join(ROOT, 'scripts/build.ts'),
+    join(ROOT, 'panel/index.html'),
+    join(ROOT, 'panel/style.css'),
+    join(ROOT, 'tests/harness/main.tsx'),
+    join(ROOT, 'tests/harness/server.ts'),
+    join(ROOT, 'tests/service/harness.ts'),
+  ];
+  walkFiles(join(ROOT, 'src'), files);
+  return hashFiles(files.filter((file) => existsSync(file)));
+}
+
+function fileHash(path: string): string {
+  return createHash('sha256').update(readFileSync(path)).digest('hex');
+}
+
+function sourceHead(): string {
+  const result = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' });
+  if (result.status !== 0) throw new Error(`git rev-parse HEAD failed: ${(result.stderr || '').trim()}`);
+  return (result.stdout ?? '').trim();
+}
+
+function runGit(cwd: string, args: string[]): string {
+  const result = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_AUTHOR_NAME: 'Verify',
+      GIT_AUTHOR_EMAIL: 'verify@example.invalid',
+      GIT_COMMITTER_NAME: 'Verify',
+      GIT_COMMITTER_EMAIL: 'verify@example.invalid',
+    },
+  });
+  if (result.status !== 0) {
+    throw new Error(`git ${args.join(' ')} failed in ${cwd}: ${(result.stderr || result.stdout || '').trim()}`);
+  }
+  return result.stdout ?? '';
+}
+
+function writeRepoFile(repo: string, path: string, content: string): void {
+  const full = join(repo, path);
+  mkdirSync(dirname(full), { recursive: true });
+  writeFileSync(full, content);
+}
+
+function configureRepo(repo: string): void {
+  runGit(repo, ['config', 'user.name', 'Verify']);
+  runGit(repo, ['config', 'user.email', 'verify@example.invalid']);
+  runGit(repo, ['config', 'commit.gpgsign', 'false']);
+  runGit(repo, ['config', 'core.autocrlf', 'false']);
+  runGit(repo, ['config', 'pull.rebase', 'false']);
+  runGit(repo, ['config', 'core.hooksPath', join(repo, '.git', 'hooks')]);
+  mkdirSync(join(repo, '.git', 'hooks'), { recursive: true });
+}
+
+function seedBaseline(repo: string, remote: string): void {
+  mkdirSync(remote, { recursive: true });
+  runGit(remote, ['init', '-q', '--bare']);
+  runGit(remote, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
+  mkdirSync(repo, { recursive: true });
+  runGit(repo, ['init', '-q']);
+  runGit(repo, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
+  configureRepo(repo);
+
+  const body = Array.from({ length: 30 }, (_, index) => `const value${index} = ${index};`).join('\n');
+  writeRepoFile(repo, 'src/app.ts', `${body}\n`);
+  writeRepoFile(repo, 'src/util.ts', 'export const one = 1;\n');
+  runGit(repo, ['add', '-A']);
+  runGit(repo, ['commit', '-qm', 'base']);
+  runGit(repo, ['remote', 'add', 'origin', remote]);
+  runGit(repo, ['push', '-q', '-u', 'origin', 'main']);
+
+  writeRepoFile(repo, 'src/app.ts', `${body}\nconst staged = true;\n`);
+  runGit(repo, ['add', 'src/app.ts']);
+  writeRepoFile(repo, 'src/app.ts', `${body.replace('value2 = 2;', 'value2 = 200;')}\nconst staged = true;\n`);
+  writeRepoFile(repo, 'src/util.ts', 'export const one = 2;\n');
+  writeRepoFile(repo, 'notes.txt', 'remember\n');
+}
+
+function readProcStat(pid: number): { startTicks: string } | null {
+  try {
+    const content = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const end = content.lastIndexOf(')');
+    if (end < 0) return null;
+    const fields = content.slice(end + 2).trim().split(/\s+/);
+    const startTicks = fields[19];
+    return startTicks ? { startTicks } : null;
+  } catch {
+    return null;
+  }
+}
+
+function readProcCmdline(pid: number): string | null {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').join(' ').trim();
+  } catch {
+    return null;
+  }
+}
+
+function readProcEnviron(pid: number): Record<string, string> | null {
+  try {
+    const entries = readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0');
+    const env: Record<string, string> = {};
+    for (const entry of entries) {
+      const equals = entry.indexOf('=');
+      if (equals > 0) env[entry.slice(0, equals)] = entry.slice(equals + 1);
+    }
+    return env;
+  } catch {
+    return null;
+  }
+}
+
+function isAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+function processCheck(pid: number, marker: string, startTicks: string | null): { ok: boolean; detail: string } {
+  if (!isAlive(pid)) return { ok: false, detail: `pid ${pid} is not running` };
+  const cmdline = readProcCmdline(pid);
+  if (cmdline !== null && !cmdline.includes(marker)) {
+    return { ok: false, detail: `pid ${pid} runs a different command: ${cmdline}` };
+  }
+  const ticks = readProcStat(pid)?.startTicks;
+  if (startTicks && ticks && ticks !== startTicks) {
+    return { ok: false, detail: `pid ${pid} was reused by another process` };
+  }
+  return { ok: true, detail: `pid ${pid} is running` };
+}
+
+async function waitForExit(pid: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!isAlive(pid)) return true;
+    await Bun.sleep(50);
+  }
+  return !isAlive(pid);
+}
+
+async function stopProcess(pid: number, marker: string, startTicks: string | null, label: string): Promise<string> {
+  if (!pid || !isAlive(pid)) return `${label} was not running`;
+  const check = processCheck(pid, marker, startTicks);
+  if (!check.ok) return `${label} not stopped: ${check.detail}`;
+  try {
+    process.kill(pid, 'SIGTERM');
+  } catch {
+    return `${label} could not be signalled`;
+  }
+  if (await waitForExit(pid, 4000)) return `${label} stopped`;
+  if (isAlive(pid) && processCheck(pid, marker, startTicks).ok) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // The process may have exited between the checks.
+    }
+    await waitForExit(pid, 1000);
+    return isAlive(pid) ? `${label} did not stop` : `${label} killed after timeout`;
+  }
+  return `${label} stopped`;
+}
+
+async function cleanupRun(runId: string, quiet = false): Promise<void> {
+  const paths = pathsFor(runId);
+  const state = tryReadState(runId);
+  if (state) {
+    const browserResult = await stopProcess(state.browserPid, '__browser-daemon', state.browserStartTicks, 'browser daemon');
+    if (!quiet) console.log(browserResult);
+    const harnessResult = await stopProcess(state.harnessPid, 'tests/harness/server.ts', state.harnessStartTicks, 'harness server');
+    if (!quiet) console.log(harnessResult);
+  }
+  if (existsSync(paths.runDir)) rmSync(paths.runDir, { recursive: true, force: true });
+  if (!quiet) {
+    console.log(`removed ${relative(ROOT, paths.runDir)}`);
+    console.log(existsSync(paths.evidenceDir) ? `evidence kept at ${paths.evidenceDir}` : 'no evidence folder for this run');
+  }
+}
+
+function spawnDetached(command: string, args: string[], env: NodeJS.ProcessEnv, logPath: string): number {
+  const log = openSync(logPath, 'a');
+  const child = spawn(command, args, { cwd: ROOT, env, detached: true, stdio: ['ignore', log, log] });
+  closeSync(log);
+  child.unref();
+  if (!child.pid) throw new Error(`failed to start ${command}`);
+  return child.pid;
+}
+
+function tail(path: string, lines = 20): string {
+  try {
+    const content = readFileSync(path, 'utf8').trimEnd().split('\n');
+    return content.slice(-lines).join('\n');
+  } catch {
+    return '';
+  }
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolvePort, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      server.close(() => resolvePort(port));
+    });
+  });
+}
+
+async function serviceState(baseUrl: string, repo: string): Promise<ServiceStateAnswer> {
+  const response = await fetch(`${baseUrl}/service/state`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ repo, viewId: 'verify-doctor' }),
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) throw new Error(`harness answered HTTP ${response.status}`);
+  const outer = (await response.json()) as { status?: number; body?: string };
+  if (outer.status !== 200) {
+    throw new Error(`service answered ${outer.status ?? 'unknown'}: ${String(outer.body ?? '').slice(0, 300)}`);
+  }
+  try {
+    return JSON.parse(String(outer.body ?? '{}')) as ServiceStateAnswer;
+  } catch {
+    throw new Error(`service returned invalid JSON: ${String(outer.body ?? '').slice(0, 200)}`);
+  }
+}
+
+async function waitForHarness(baseUrl: string, repo: string, pid: number, logPath: string): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  let lastReason = 'not ready';
+  while (Date.now() < deadline) {
+    if (!isAlive(pid)) throw new Error(`harness exited early:\n${tail(logPath)}`);
+    try {
+      const response = await fetch(`${baseUrl}/`, { signal: AbortSignal.timeout(1500) });
+      const html = await response.text();
+      if (response.ok && html.includes('id="root"')) {
+        const state = await serviceState(baseUrl, repo);
+        if (state.kind === 'repo' && state.staged?.length === 1 && state.unstaged?.length === 3) return;
+        lastReason = `service returned kind=${state.kind ?? 'none'} staged=${state.staged?.length ?? '?'} unstaged=${state.unstaged?.length ?? '?'}`;
+      } else {
+        lastReason = `panel HTTP ${response.status}`;
+      }
+    } catch (error) {
+      lastReason = (error as Error).message;
+    }
+    await Bun.sleep(150);
+  }
+  throw new Error(`harness did not become usable in 30s (${lastReason}):\n${tail(logPath)}`);
+}
+
+async function browserAuthFetch(state: State, method: 'GET' | 'POST', path: string, body?: unknown): Promise<{ ok: boolean; result?: unknown; error?: string }> {
+  const response = await fetch(`http://127.0.0.1:${state.browserPort}${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${state.token}`,
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!response.ok) throw new Error(`browser daemon answered HTTP ${response.status}`);
+  return (await response.json()) as { ok: boolean; result?: unknown; error?: string };
+}
+
+async function browserStatus(state: State): Promise<{ url: string; hasApp: boolean; errors: string[] }> {
+  const payload = await browserAuthFetch(state, 'GET', '/status');
+  if (!payload.ok) throw new Error(payload.error ?? 'browser status failed');
+  return payload.result as { url: string; hasApp: boolean; errors: string[] };
+}
+
+async function browserCall(state: State, action: string, args: Record<string, unknown> = {}): Promise<unknown> {
+  const payload = await browserAuthFetch(state, 'POST', '/action', { action, args });
+  if (!payload.ok) throw new Error(payload.error ?? `browser ${action} failed`);
+  return payload.result;
+}
+
+async function waitForDaemon(state: State, pid: number, logPath: string): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  let lastReason = 'not ready';
+  while (Date.now() < deadline) {
+    if (!isAlive(pid)) throw new Error(`browser daemon exited early:\n${tail(logPath)}`);
+    try {
+      await browserStatus(state);
+      return;
+    } catch (error) {
+      lastReason = (error as Error).message;
+    }
+    await Bun.sleep(150);
+  }
+  throw new Error(`browser daemon did not start in 15s (${lastReason}):\n${tail(logPath)}`);
+}
+
+async function launch(runId: string, portFlag: string | undefined): Promise<void> {
+  await cleanupRun(runId, true);
+  const paths = pathsFor(runId);
+  mkdirSync(paths.runDir, { recursive: true });
+
+  const build = spawnSync(process.execPath, ['scripts/build.ts'], { cwd: ROOT, encoding: 'utf8' });
+  if (build.status !== 0) {
+    throw new Error(`build failed:\n${(build.stdout || '').trim()}\n${(build.stderr || '').trim()}`);
+  }
+
+  const repo = join(paths.runDir, 'repo');
+  const remote = join(paths.runDir, 'remote.git');
+  seedBaseline(repo, remote);
+
+  const port = portFlag !== undefined ? Number(portFlag) : await freePort();
+  if (!Number.isInteger(port) || port <= 0) throw new Error(`invalid port "${portFlag}"`);
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const harnessLog = join(paths.runDir, 'harness.log');
+  const harnessPid = spawnDetached(process.execPath, ['tests/harness/server.ts'], { ...process.env, HARNESS_PORT: String(port) }, harnessLog);
+  const harnessStartTicks = readProcStat(harnessPid)?.startTicks ?? null;
+
+  let browserPid = 0;
+  let browserStartTicks: string | null = null;
+  const browserLog = join(paths.runDir, 'browser.log');
+
+  try {
+    await waitForHarness(baseUrl, repo, harnessPid, harnessLog);
+
+    const browserPort = await freePort();
+    const token = randomBytes(16).toString('hex');
+    browserPid = spawnDetached(
+      process.execPath,
+      [SCRIPT_PATH, '__browser-daemon', '--port', String(browserPort), '--token', token],
+      process.env,
+      browserLog,
+    );
+    browserStartTicks = readProcStat(browserPid)?.startTicks ?? null;
+
+    const state: State = {
+      runId,
+      port,
+      baseUrl,
+      repo,
+      remote,
+      runDir: paths.runDir,
+      evidenceDir: paths.evidenceDir,
+      harnessPid,
+      browserPid,
+      browserPort,
+      token,
+      harnessStartTicks,
+      browserStartTicks,
+      sourceHash: sourceHash(),
+      serviceHash: fileHash(join(ROOT, 'service/main.js')),
+      panelHash: fileHash(join(ROOT, 'panel/main.js')),
+      sourceHead: sourceHead(),
+      startedAt: new Date().toISOString(),
+    };
+    writeFileSync(paths.statePath, `${JSON.stringify(state, null, 2)}\n`);
+
+    await waitForDaemon(state, browserPid, browserLog);
+    await browserCall(state, 'open', { url: `${baseUrl}/?dir=${encodeURIComponent(repo)}` });
+    await browserCall(state, 'wait', { testid: 'changes-file-row-staged-src/app.ts', timeout: 15_000 });
+    await browserCall(state, 'wait', { testid: 'changes-file-row-unstaged-src/app.ts', timeout: 15_000 });
+    const stagedText = String(await browserCall(state, 'text', { testid: 'changes-group-toggle-staged' }));
+    const unstagedText = String(await browserCall(state, 'text', { testid: 'changes-group-toggle-unstaged' }));
+    if (!stagedText.includes('1') || !unstagedText.includes('3')) {
+      throw new Error(`baseline rows did not load as seeded: staged toggle "${stagedText}", unstaged toggle "${unstagedText}"`);
+    }
+
+    console.log(`Launched Git+ verification run "${runId}"`);
+    console.log(`URL: ${baseUrl}/?dir=${encodeURIComponent(repo)}`);
+    console.log(`Repo: ${repo}`);
+    console.log(`Remote: ${remote}`);
+    console.log(`Evidence: ${paths.evidenceDir}`);
+    console.log(`Scratch state: ${paths.runDir}`);
+  } catch (error) {
+    await stopProcess(browserPid, '__browser-daemon', browserStartTicks, 'browser daemon');
+    await stopProcess(harnessPid, 'tests/harness/server.ts', harnessStartTicks, 'harness server');
+    console.error(`harness log: ${harnessLog}\nbrowser log: ${browserLog}`);
+    throw error;
+  }
+}
+
+async function doctor(runId: string): Promise<void> {
+  const checks: { ok: boolean; label: string; detail: string }[] = [];
+  const add = (ok: boolean, label: string, detail: string) => checks.push({ ok, label, detail });
+  const paths = pathsFor(runId);
+  let state: State;
+  try {
+    state = readState(runId);
+    add(true, 'state', relative(ROOT, paths.statePath));
+  } catch (error) {
+    add(false, 'state', (error as Error).message);
+    for (const check of checks) console.log(`${check.ok ? 'ok  ' : 'FAIL'}  ${check.label}: ${check.detail}`);
+    console.log('doctor: 1 check failed');
+    process.exitCode = 1;
+    return;
+  }
+
+  try {
+    const currentSource = sourceHash();
+    const currentService = fileHash(join(ROOT, 'service/main.js'));
+    const currentPanel = fileHash(join(ROOT, 'panel/main.js'));
+    const currentHead = sourceHead();
+    const changed: string[] = [];
+    if (currentSource !== state.sourceHash) changed.push('source tree changed');
+    if (currentService !== state.serviceHash) changed.push('service/main.js changed');
+    if (currentPanel !== state.panelHash) changed.push('panel/main.js changed');
+    if (currentHead !== state.sourceHead) changed.push('git HEAD changed');
+    add(changed.length === 0, 'build', changed.length === 0 ? `matches launched revision at ${state.sourceHead.slice(0, 7)}` : `${changed.join(', ')}; relaunch`);
+  } catch (error) {
+    add(false, 'build', (error as Error).message);
+  }
+
+  try {
+    const top = runGit(state.repo, ['rev-parse', '--show-toplevel']).trim();
+    const same = realpathSync.native(top) === realpathSync.native(state.repo);
+    add(same, 'seed repository', same ? state.repo : `points at ${top}`);
+  } catch (error) {
+    add(false, 'seed repository', (error as Error).message);
+  }
+
+  const harnessProcess = processCheck(state.harnessPid, 'tests/harness/server.ts', state.harnessStartTicks);
+  add(harnessProcess.ok, 'harness process', harnessProcess.detail);
+  if (harnessProcess.ok) {
+    const env = readProcEnviron(state.harnessPid);
+    if (env) {
+      const ownsPort = env.HARNESS_PORT === String(state.port);
+      add(ownsPort, 'port ownership', ownsPort ? `pid ${state.harnessPid} owns ${state.port}` : `pid ${state.harnessPid} reports HARNESS_PORT=${env.HARNESS_PORT ?? 'unset'} for ${state.port}`);
+    } else {
+      add(true, 'port ownership', 'pid is alive and HTTP answers; /proc unavailable');
+    }
+    try {
+      const response = await fetch(`${state.baseUrl}/`, { signal: AbortSignal.timeout(3000) });
+      const html = await response.text();
+      add(response.ok && html.includes('id="root"'), 'panel HTTP', `${state.baseUrl} answered ${response.status}`);
+    } catch (error) {
+      add(false, 'panel HTTP', (error as Error).message);
+    }
+  } else {
+    add(false, 'port ownership', 'harness process is not ours');
+    add(false, 'panel HTTP', 'harness process is not running');
+  }
+
+  try {
+    const answer = await serviceState(state.baseUrl, state.repo);
+    const rootOk = typeof answer.root === 'string' && realpathSync.native(answer.root) === realpathSync.native(state.repo);
+    add(
+      answer.kind === 'repo' && rootOk,
+      'service',
+      answer.kind === 'repo' && rootOk
+        ? `auth accepted; reads ${answer.staged?.length ?? 0} staged and ${answer.unstaged?.length ?? 0} changed files`
+        : `kind=${answer.kind ?? 'none'} root=${answer.root ?? 'none'}`,
+    );
+  } catch (error) {
+    add(false, 'service', (error as Error).message);
+  }
+
+  const browserProcess = processCheck(state.browserPid, '__browser-daemon', state.browserStartTicks);
+  add(browserProcess.ok, 'browser daemon', browserProcess.detail);
+  try {
+    const status = await browserStatus(state);
+    add(status.hasApp, 'browser session', status.hasApp ? `Git+ panel loaded at ${status.url}` : `app root missing at ${status.url}`);
+  } catch (error) {
+    add(false, 'browser session', (error as Error).message);
+  }
+
+  for (const check of checks) console.log(`${check.ok ? 'ok  ' : 'FAIL'}  ${check.label}: ${check.detail}`);
+  const failed = checks.filter((check) => !check.ok).length;
+  if (failed > 0) {
+    console.log(`doctor: ${failed} check${failed === 1 ? '' : 's'} failed`);
+    process.exitCode = 1;
+  } else {
+    console.log('doctor: all checks passed');
+  }
+}
+
+function makeNewRepo(runId: string, name: string, bare: boolean): string {
+  const state = readState(runId);
+  const safeName = validateName(name);
+  if (bare) {
+    const dir = join(state.runDir, 'remotes', `${safeName}.git`);
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dirname(dir), { recursive: true });
+    runGit(dirname(dir), ['init', '-q', '--bare', dir]);
+    runGit(dir, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
+    return dir;
+  }
+  const dir = join(state.runDir, 'repos', safeName);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  runGit(dir, ['init', '-q']);
+  runGit(dir, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
+  configureRepo(dir);
+  return dir;
+}
+
+function normalize(value: string | null | undefined): string {
+  return (value ?? '').replace(/\s+/g, ' ').trim();
+}
+
+function parseModifiers(value: unknown): ('Alt' | 'Control' | 'Meta' | 'Shift')[] {
+  if (typeof value !== 'string' || value.trim() === '') return [];
+  return value
+    .split(/[,\s]+/)
+    .filter(Boolean)
+    .map((item) => {
+      const key = item.toLowerCase();
+      if (key === 'alt') return 'Alt';
+      if (key === 'control' || key === 'ctrl') return 'Control';
+      if (key === 'meta' || key === 'cmd' || key === 'command') return 'Meta';
+      if (key === 'shift') return 'Shift';
+      throw new Error(`unknown modifier "${item}"`);
+    });
+}
+
+async function runDaemon(port: number, token: string): Promise<void> {
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  page.on('pageerror', (error) => errors.push(error.message));
+
+  let chain: Promise<unknown> = Promise.resolve();
+  function enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const next = chain.then(task, task);
+    chain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  const hasLocatorArgs = (args: Record<string, unknown>): boolean =>
+    args.testid !== undefined || args.within !== undefined || args.role !== undefined || args.name !== undefined;
+
+  const bindLocator = (args: Record<string, unknown>): Locator => {
+    const testid = typeof args.testid === 'string' ? args.testid : undefined;
+    const within = typeof args.within === 'string' ? args.within : undefined;
+    const role = typeof args.role === 'string' ? args.role : undefined;
+    const name = typeof args.name === 'string' ? args.name : undefined;
+    if (testid === undefined && within === undefined && role === undefined) {
+      throw new Error('specify --testid, --within or --role');
+    }
+    if (name !== undefined && role === undefined) throw new Error('--name requires --role');
+    let locator: Locator | null = null;
+    if (within !== undefined) locator = page.getByTestId(within);
+    if (testid !== undefined) locator = locator ? locator.getByTestId(testid) : page.getByTestId(testid);
+    if (role !== undefined) {
+      const roleName = role as Parameters<Page['getByRole']>[0];
+      const options = name !== undefined ? { name, exact: Boolean(args.exact) } : args.exact ? { exact: true } : undefined;
+      locator = locator ? locator.getByRole(roleName, options) : page.getByRole(roleName, options);
+    }
+    if (!locator) throw new Error('no locator was built');
+    if (args.nth !== undefined) {
+      const nth = Number(args.nth);
+      if (!Number.isInteger(nth) || nth < 0) throw new Error(`invalid --nth ${String(args.nth)}`);
+      locator = locator.nth(nth);
+    }
+    return locator;
+  };
+
+  const resolveClickLocator = async (locator: Locator, args: Record<string, unknown>): Promise<Locator> => {
+    if (args.role !== undefined) return locator;
+    if ((await locator.count()) !== 1) return locator;
+    const interactive = 'button, a, input, select, textarea, summary, [role="button"], [role="checkbox"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="tab"], [role="switch"]';
+    const isSelf = await locator.evaluate((element, selector) => element.matches(selector), interactive).catch(() => false);
+    if (isSelf) return locator;
+    const child = locator.locator(interactive);
+    if ((await child.count()) === 1) return child;
+    return locator;
+  };
+
+  const waitForLocator = async (locator: Locator, args: Record<string, unknown>): Promise<void> => {
+    const timeout = args.timeout !== undefined ? Number(args.timeout) : 10_000;
+    if (!Number.isFinite(timeout) || timeout <= 0) throw new Error(`invalid timeout ${String(args.timeout)}`);
+    const deadline = Date.now() + timeout;
+    const exact = Boolean(args.exact);
+    const expectedText = typeof args.text === 'string' ? args.text : undefined;
+    const expectedCount = args.count !== undefined ? Number(args.count) : undefined;
+    let lastDetail = 'not found';
+    while (Date.now() < deadline) {
+      const count = await locator.count();
+      if (args.gone) {
+        if (count === 0) return;
+        lastDetail = `${count} still present`;
+      } else if (expectedCount !== undefined) {
+        if (count === expectedCount) return;
+        lastDetail = `count ${count}, expected ${expectedCount}`;
+      } else if (args.hidden) {
+        const visible = count > 0 ? await locator.first().isVisible().catch(() => false) : false;
+        if (!visible) return;
+        lastDetail = 'still visible';
+      } else if (count > 0) {
+        if (args.attached) {
+          if (expectedText === undefined) return;
+          const actual = normalize(await locator.first().textContent().catch(() => null));
+          if ((exact ? actual === normalize(expectedText) : actual.includes(normalize(expectedText)))) return;
+          lastDetail = `text "${actual}"`;
+        } else {
+          const visible = await locator.first().isVisible().catch(() => false);
+          if (!visible) {
+            lastDetail = 'found but hidden';
+          } else if (expectedText === undefined) {
+            return;
+          } else {
+            const actual = normalize(await locator.first().textContent().catch(() => null));
+            if (exact ? actual === normalize(expectedText) : actual.includes(normalize(expectedText))) return;
+            lastDetail = `text "${actual}"`;
+          }
+        }
+      } else {
+        lastDetail = 'not found';
+      }
+      await Bun.sleep(100);
+    }
+    throw new Error(`timed out after ${timeout}ms waiting for locator (${lastDetail})`);
+  };
+
+  const expectText = async (locator: Locator, expected: string, exact: boolean, timeout: number): Promise<string> => {
+    const deadline = Date.now() + timeout;
+    const wanted = normalize(expected);
+    let actual = '';
+    while (Date.now() < deadline) {
+      if ((await locator.count()) > 0) {
+        actual = normalize(await locator.first().textContent().catch(() => null));
+        if (exact ? actual === wanted : actual.includes(wanted)) return actual;
+      }
+      await Bun.sleep(100);
+    }
+    throw new Error(`expected text ${exact ? 'exactly ' : ''}"${wanted}" but found "${actual}"`);
+  };
+
+  const expectValue = async (locator: Locator, expected: string, timeout: number): Promise<string> => {
+    const deadline = Date.now() + timeout;
+    let actual = '';
+    while (Date.now() < deadline) {
+      if ((await locator.count()) > 0) {
+        actual = await locator.first().inputValue().catch(() => '');
+        if (actual === expected) return actual;
+      }
+      await Bun.sleep(100);
+    }
+    throw new Error(`expected value "${expected}" but found "${actual}"`);
+  };
+
+  const handle = async (action: string, args: Record<string, unknown>): Promise<unknown> => {
+    switch (action) {
+      case 'open': {
+        const url = String(args.url ?? '');
+        if (!url) throw new Error('open needs a url');
+        await page.goto(url, { waitUntil: 'load', timeout: 20_000 });
+        await page.locator('[data-testid="app"]').first().waitFor({ state: 'attached', timeout: 15_000 });
+        await page
+          .waitForFunction(() => !document.querySelector('[data-testid="repo-loading"]'), undefined, { timeout: 10_000 })
+          .catch(() => undefined);
+        return { url: page.url() };
+      }
+      case 'reload': {
+        await page.reload({ waitUntil: 'load', timeout: 20_000 });
+        await page.locator('[data-testid="app"]').first().waitFor({ state: 'attached', timeout: 15_000 });
+        return { url: page.url() };
+      }
+      case 'click': {
+        const locator = await resolveClickLocator(bindLocator(args), args);
+        const button = args.button === 'right' ? 'right' : args.button === 'middle' ? 'middle' : 'left';
+        await locator.click({ modifiers: parseModifiers(args.modifiers), button });
+        return 'ok';
+      }
+      case 'hover': {
+        await bindLocator(args).hover();
+        return 'ok';
+      }
+      case 'fill': {
+        if (typeof args.value !== 'string') throw new Error('fill needs --value');
+        await bindLocator(args).fill(args.value);
+        return 'ok';
+      }
+      case 'press': {
+        const key = typeof args.key === 'string' ? args.key : '';
+        if (!key) throw new Error('press needs --key');
+        if (hasLocatorArgs(args)) {
+          await bindLocator(args).press(key);
+        } else {
+          await page.keyboard.press(key);
+        }
+        return 'ok';
+      }
+      case 'wait': {
+        await waitForLocator(bindLocator(args), args);
+        return 'ok';
+      }
+      case 'text': {
+        const locator = bindLocator(args);
+        if ((await locator.count()) === 0) throw new Error('locator matched no elements');
+        return normalize(await locator.first().textContent());
+      }
+      case 'count': {
+        return await bindLocator(args).count();
+      }
+      case 'expect-text': {
+        if (typeof args.text !== 'string') throw new Error('expect-text needs --text');
+        const timeout = args.timeout !== undefined ? Number(args.timeout) : 10_000;
+        return await expectText(bindLocator(args), args.text, Boolean(args.exact), timeout);
+      }
+      case 'expect-value': {
+        if (typeof args.value !== 'string') throw new Error('expect-value needs --value');
+        const timeout = args.timeout !== undefined ? Number(args.timeout) : 10_000;
+        return await expectValue(bindLocator(args), args.value, timeout);
+      }
+      case 'eval': {
+        const source = typeof args.js === 'string' ? args.js : '';
+        if (!source) throw new Error('eval needs --js');
+        return await page.evaluate(source);
+      }
+      case 'aria': {
+        if (typeof args.path !== 'string') throw new Error('aria needs --path');
+        const scope = hasLocatorArgs(args) ? bindLocator(args).first() : page.locator('body');
+        const snapshot = await scope.ariaSnapshot();
+        writeFileSync(args.path, snapshot);
+        return args.path;
+      }
+      case 'screenshot': {
+        if (typeof args.path !== 'string') throw new Error('screenshot needs --path');
+        if (hasLocatorArgs(args)) {
+          await bindLocator(args).first().screenshot({ path: args.path });
+        } else {
+          await page.screenshot({ path: args.path, fullPage: Boolean(args['full-page']) });
+        }
+        return args.path;
+      }
+      case 'resize': {
+        const width = Number(args.width);
+        const height = Number(args.height);
+        if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+          throw new Error('resize needs positive --width and --height');
+        }
+        await page.setViewportSize({ width, height });
+        return { width, height };
+      }
+      case 'console-errors': {
+        return errors.slice();
+      }
+      default:
+        throw new Error(`unknown browser action "${action}"`);
+    }
+  };
+
+  const sendJson = (response: import('node:http').ServerResponse, status: number, payload: unknown) => {
+    response.writeHead(status, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(payload));
+  };
+
+  const readBody = async (request: import('node:http').IncomingMessage): Promise<string> => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    return Buffer.concat(chunks).toString('utf8');
+  };
+
+  const server = createServer((request, response) => {
+    void (async () => {
+      try {
+        const auth = request.headers.authorization;
+        if (auth !== `Bearer ${token}`) {
+          sendJson(response, 401, { ok: false, error: 'unauthorized' });
+          return;
+        }
+        const path = new URL(request.url ?? '/', `http://127.0.0.1:${port}`).pathname;
+        if (request.method === 'GET' && path === '/status') {
+          const result = await enqueue(async () => ({
+            url: page.url(),
+            hasApp: (await page.locator('[data-testid="app"]').count()) > 0,
+            errors: errors.slice(),
+          }));
+          sendJson(response, 200, { ok: true, result });
+          return;
+        }
+        if (request.method === 'POST' && path === '/action') {
+          const body = JSON.parse(await readBody(request)) as { action?: string; args?: Record<string, unknown> };
+          if (!body.action) throw new Error('action is required');
+          const result = await enqueue(() => handle(body.action as string, body.args ?? {}));
+          sendJson(response, 200, { ok: true, result: result ?? null });
+          return;
+        }
+        sendJson(response, 404, { ok: false, error: 'not found' });
+      } catch (error) {
+        sendJson(response, 200, { ok: false, error: (error as Error).message });
+      }
+    })();
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', () => resolve());
+  });
+
+  const shutdown = () => {
+    server.close();
+    void browser
+      .close()
+      .catch(() => undefined)
+      .finally(() => process.exit(0));
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
+}
+
+function resolveEvidencePath(state: State, value: string | true | undefined): string {
+  if (typeof value !== 'string') throw new Error('--path is required');
+  const full = isAbsolute(value) ? value : join(state.evidenceDir, value);
+  mkdirSync(dirname(full), { recursive: true });
+  return full;
+}
+
+function printUsage(): void {
+  console.log(`control-git-plus <command> [options]
+
+Run from the Git+ repository root.
+
+Commands:
+  launch [--run-id ID] [--port N]   build, seed a repo, start harness + browser
+  doctor [--run-id ID]              read-only health check of the running instance
+  cleanup [--run-id ID]             stop the instance and remove its scratch state
+  repo | remote | url | run-dir | evidence-dir
+  new-repo NAME                     create a fresh configured Git repo in the run folder
+  new-bare NAME                     create a fresh bare remote in the run folder
+  browser <action> [options]        drive the open page
+
+Browser actions:
+  open [--dir PATH | --no-dir] [--query "k=v&k2=v2"]
+  click|hover [--testid ID] [--role ROLE] [--name NAME] [--exact] [--nth N] [--within ID]
+  fill --value TEXT [locator options]
+  press --key KEY [locator options]
+  wait [locator options] [--text TEXT] [--exact] [--count N] [--gone] [--hidden] [--attached] [--timeout MS]
+  text|count [locator options]
+  expect-text --text TEXT [--exact] [locator options]
+  expect-value --value TEXT [locator options]
+  eval --js EXPRESSION
+  aria [locator options] --path FILE
+  screenshot [locator options] --path FILE [--full-page]
+  resize --width N --height N
+  reload
+  console-errors [--fail]
+
+Relative --path values for aria and screenshot are saved under the run's evidence folder.`);
+}
+
+async function browserCommand(runId: string, action: string | undefined, flags: Flags): Promise<void> {
+  const state = readState(runId);
+  if (!action) throw new Error('browser needs an action; see --help');
+  const allArgs: Record<string, unknown> = {};
+  for (const [key, value] of flags) {
+    if (key === 'run-id') continue;
+    allArgs[key] = value;
+  }
+
+  if (action === 'open') {
+    let url: string;
+    if (typeof allArgs.path === 'string') {
+      url = `${state.baseUrl}${allArgs.path}`;
+    } else {
+      const params = new URLSearchParams();
+      if (!flags.has('no-dir')) params.set('dir', typeof allArgs.dir === 'string' ? allArgs.dir : state.repo);
+      if (typeof allArgs.query === 'string') {
+        for (const [key, value] of new URLSearchParams(allArgs.query)) params.append(key, value);
+      }
+      url = `${state.baseUrl}/?${params.toString()}`;
+    }
+    const result = (await browserCall(state, 'open', { url })) as { url: string };
+    console.log(result.url);
+    return;
+  }
+
+  if (action === 'aria' || action === 'screenshot') {
+    const path = resolveEvidencePath(state, flags.get('path'));
+    allArgs.path = path;
+  }
+
+  const result = await browserCall(state, action, allArgs);
+  switch (action) {
+    case 'click':
+    case 'hover':
+    case 'fill':
+    case 'press':
+    case 'wait':
+    case 'reload':
+      console.log('ok');
+      break;
+    case 'text':
+    case 'expect-text':
+    case 'expect-value':
+    case 'count':
+      console.log(String(result ?? ''));
+      break;
+    case 'eval':
+      console.log(JSON.stringify(result, null, 2));
+      break;
+    case 'aria':
+    case 'screenshot':
+      console.log(String(result));
+      break;
+    case 'resize':
+      console.log(JSON.stringify(result));
+      break;
+    case 'console-errors': {
+      const errors = Array.isArray(result) ? result : [];
+      console.log(JSON.stringify(errors, null, 2));
+      if (flags.has('fail') && errors.length > 0) {
+        process.exitCode = 1;
+      }
+      break;
+    }
+    default:
+      console.log(JSON.stringify(result, null, 2));
+  }
+}
+
+async function main(): Promise<void> {
+  const parsed = parseArgs(process.argv.slice(2));
+  const [command, ...rest] = parsed.positional;
+  if (command === '__browser-daemon') {
+    const port = Number(flagString(parsed.flags, 'port'));
+    const token = requireFlag(parsed.flags, 'token');
+    if (!Number.isInteger(port) || port <= 0) throw new Error('daemon needs --port');
+    await runDaemon(port, token);
+    return;
+  }
+  if (command === undefined || command === 'help' || parsed.flags.has('help')) {
+    printUsage();
+    if (command === undefined) process.exitCode = 1;
+    return;
+  }
+
+  ROOT = findProjectRoot();
+  const runId = validateRunId(flagString(parsed.flags, 'run-id') ?? 'default');
+
+  switch (command) {
+    case 'launch': {
+      await launch(runId, flagString(parsed.flags, 'port'));
+      break;
+    }
+    case 'doctor': {
+      await doctor(runId);
+      break;
+    }
+    case 'cleanup': {
+      await cleanupRun(runId);
+      break;
+    }
+    case 'repo': {
+      console.log(readState(runId).repo);
+      break;
+    }
+    case 'remote': {
+      console.log(readState(runId).remote);
+      break;
+    }
+    case 'url': {
+      const state = readState(runId);
+      console.log(`${state.baseUrl}/?dir=${encodeURIComponent(state.repo)}`);
+      break;
+    }
+    case 'run-dir': {
+      console.log(readState(runId).runDir);
+      break;
+    }
+    case 'evidence-dir': {
+      const state = readState(runId);
+      mkdirSync(state.evidenceDir, { recursive: true });
+      console.log(state.evidenceDir);
+      break;
+    }
+    case 'new-repo': {
+      const name = rest[0];
+      if (!name) throw new Error('new-repo needs a name');
+      console.log(makeNewRepo(runId, name, false));
+      break;
+    }
+    case 'new-bare': {
+      const name = rest[0];
+      if (!name) throw new Error('new-bare needs a name');
+      console.log(makeNewRepo(runId, name, true));
+      break;
+    }
+    case 'browser': {
+      await browserCommand(runId, rest[0], parsed.flags);
+      break;
+    }
+    default:
+      throw new Error(`unknown command "${command}"; see --help`);
+  }
+}
+
+main().catch((error) => {
+  console.error(`error: ${(error as Error).message}`);
+  process.exitCode = 1;
+});
